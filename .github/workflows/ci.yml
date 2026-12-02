@@ -17,11 +17,7 @@ concurrency:
 
 jobs:
   checks:
-    runs-on:
-      - self-hosted
-      - Linux
-      - X64
-      - zelo-ci
+    runs-on: ubuntu-24.04
     # Keep the full pytest/Ruff/diff gates. Run installed Codex sandbox probes
     # and Worker timing assertions after the parallel suite, without competing
     # with eight test workers for their fixed process deadlines.
@@ -37,7 +33,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify self-hosted CI prerequisites
+      - name: Install Linux sandbox prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap python3-venv
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Verify Linux CI prerequisites
         run: |
           python3 --version
           node --version
