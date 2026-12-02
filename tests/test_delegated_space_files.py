@@ -33,6 +33,10 @@ def test_parent_approval_is_explicit_versioned_task_input():
 
 def _delegated_env(database, settings, client, *, space_permissions=("workroom",)):
     project, _goal, campaign = create_project_goal_campaign(client, "Dual approved Space read")
+    # These cases claim tasks through their own Runner against the same database.
+    # Stop the TestClient's background Runner before either can claim a new task.
+    assert client.portal is not None
+    client.portal.call(client.app.state.runner.stop)
     child_spec = computer_agent_spec().model_copy(update={"space_permissions": space_permissions})
     parent_spec = child_spec.model_copy(
         update={
