@@ -19,11 +19,7 @@ concurrency:
 
 jobs:
   workspace:
-    runs-on:
-      - self-hosted
-      - Linux
-      - X64
-      - zelo-ci
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
       run:
