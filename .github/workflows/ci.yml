@@ -42,6 +42,11 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           ln -s "$codex_bin" "$HOME/.local/bin/codex"
           test "$("$HOME/.local/bin/codex" --version)" = 'codex-cli 0.155.1'
+      - name: Create non-secret Codex sandbox fixture
+        run: |
+          install -d -m 0700 "$HOME/.codex"
+          printf '%s' 'harmless-fake-auth-sentinel' > "$HOME/.codex/auth.json"
+          chmod 0600 "$HOME/.codex/auth.json"
       - name: Install Linux sandbox prerequisites
         run: |
           sudo apt-get update
