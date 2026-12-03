@@ -114,6 +114,183 @@ async function pressVoice(button: HTMLButtonElement) {
   await flush();
 }
 
+test("live voice is opt in and releases its microphone on window blur", async () => {
+  const { default: Home } = await import("../app/page");
+  const originalFetch = globalThis.fetch;
+  const originalContext = globalThis.AudioContext;
+  const originalMediaDevices = (browser.navigator as unknown as Navigator).mediaDevices;
+  const container = browser.document.createElement("div") as unknown as HTMLElement;
+  browser.document.body.appendChild(container as unknown as never);
+  browser.localStorage.clear();
+  let requested = 0;
+  let stopped = 0;
+  let closed = 0;
+
+  class SilentAudioContext {
+    state = "running";
+    async resume() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createAnalyser() { return { fftSize: 0, getFloatTimeDomainData(samples: Float32Array) { samples.fill(0); } }; }
+    async close() { closed += 1; }
+  }
+  installGlobal("AudioContext", SilentAudioContext);
+  Object.defineProperty(browser.navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: async () => {
+      requested += 1;
+      return {
+        getAudioTracks: () => [],
+        getTracks: () => [{ removeEventListener() {}, stop() { stopped += 1; } }],
+      };
+    } },
+  });
+  globalThis.fetch = (input) => {
+    const url = String(input);
+    if (url === "/api/health") return Promise.resolve(json({ status: "healthy" }));
+    if (url.startsWith("/api/conversations?")) return Promise.resolve(json({ items: [], total: 0 }));
+    if (url.startsWith("/api/projects?")) return Promise.resolve(json({ items: [], total: 0 }));
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Home />));
+    await flush();
+    const button = container.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    assert.ok(button);
+    assert.equal(requested, 0);
+    assert.equal(button.getAttribute("aria-pressed"), "false");
+
+    await act(async () => button.click());
+    await flush();
+    assert.equal(requested, 1);
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+
+    await act(async () => browser.dispatchEvent(new browser.Event("blur")));
+    await flush();
+    assert.equal(button.getAttribute("aria-pressed"), "false");
+    assert.equal(stopped, 1);
+    assert.equal(closed, 1);
+
+    await act(async () => button.click());
+    await flush();
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    const desk = container.querySelector<HTMLButtonElement>('button[title="Control Desk"]');
+    assert.ok(desk);
+    await act(async () => desk.click());
+    await flush();
+    assert.equal(stopped, 2);
+    assert.equal(closed, 2);
+    assert.equal(container.querySelector('button[aria-pressed]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    installGlobal("AudioContext", originalContext);
+    Object.defineProperty(browser.navigator, "mediaDevices", { configurable: true, value: originalMediaDevices });
+  }
+});
+
+test("live voice transcribes a spoken turn through the conversation endpoint", async () => {
+  const { default: Home } = await import("../app/page");
+  const originalFetch = globalThis.fetch;
+  const originalContext = globalThis.AudioContext;
+  const originalMediaDevices = (browser.navigator as unknown as Navigator).mediaDevices;
+  const originalFrame = globalThis.requestAnimationFrame;
+  const originalCancelFrame = globalThis.cancelAnimationFrame;
+  const container = browser.document.createElement("div") as unknown as HTMLElement;
+  browser.document.body.appendChild(container as unknown as never);
+  browser.localStorage.clear();
+  const frames: FrameRequestCallback[] = [];
+  const meter = { level: 0 };
+  let turns = 0;
+  let stopped = 0;
+  const messages: Record<string, unknown>[] = [];
+
+  class MeteredAudioContext {
+    state = "running";
+    async resume() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createAnalyser() {
+      return {
+        fftSize: 0,
+        getFloatTimeDomainData(samples: Float32Array) { samples.fill(meter.level); },
+      };
+    }
+    async close() {}
+  }
+  installGlobal("AudioContext", MeteredAudioContext);
+  installGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  installGlobal("cancelAnimationFrame", () => undefined);
+  Object.defineProperty(browser.navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: async () => ({
+      getAudioTracks: () => [],
+      getTracks: () => [{ removeEventListener() {}, stop() { stopped += 1; } }],
+    }) },
+  });
+  globalThis.fetch = (input, init) => {
+    const url = String(input);
+    if (url === "/api/health") return Promise.resolve(json({ status: "healthy" }));
+    if (url.startsWith("/api/conversations?")) return Promise.resolve(json({ items: [], total: 0 }));
+    if (url === "/api/conversations" && init?.method === "POST") {
+      return Promise.resolve(json({ id: "conversation-live", title: "Live" }));
+    }
+    if (url.startsWith("/api/conversations/conversation-live?")) {
+      return Promise.resolve(json({ id: "conversation-live", title: "Live", turn_total: messages.length, turns: messages }));
+    }
+    if (url === "/api/voice/transcribe") return Promise.resolve(json({ text: "hello live" }));
+    if (url === "/api/conversations/conversation-live/turns") {
+      turns += 1;
+      assert.equal(JSON.parse(String(init?.body)).text, "hello live");
+      const turn = { id: `turn-${turns}`, user_content: "hello live", assistant_content: "hello back", core_task: null };
+      messages.push(turn);
+      return Promise.resolve(json(turn));
+    }
+    if (url === "/api/voice/synthesize") return new Promise<Response>(() => undefined);
+    throw new Error(`unexpected request: ${url}`);
+  };
+  const root = createRoot(container);
+  const tick = async (level: number, time: number) => {
+    meter.level = level;
+    const callback = frames.shift();
+    assert.ok(callback);
+    await act(async () => callback(time));
+  };
+
+  try {
+    await act(async () => root.render(<Home />));
+    await flush();
+    const button = container.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    assert.ok(button);
+    await act(async () => button.click());
+    await flush();
+    await tick(0.08, 100);
+    await tick(0.08, 150);
+    assert.match(container.textContent ?? "", /Stop live voice/);
+    assert.equal(FakeRecorder.instances.at(-1)?.state, "recording", container.textContent ?? "");
+    await tick(0.01, 200);
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    await tick(0.01, 1_050);
+    await flush();
+    assert.equal(turns, 1, container.textContent ?? "");
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    await act(async () => button.click());
+    assert.equal(stopped, 1);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    installGlobal("AudioContext", originalContext);
+    installGlobal("requestAnimationFrame", originalFrame);
+    installGlobal("cancelAnimationFrame", originalCancelFrame);
+    Object.defineProperty(browser.navigator, "mediaDevices", { configurable: true, value: originalMediaDevices });
+  }
+});
+
 test("stale playback callbacks cannot affect the newer spoken reply", async () => {
   const { default: Home } = await import("../app/page");
   const originalFetch = globalThis.fetch;
@@ -173,7 +350,7 @@ test("stale playback callbacks cannot affect the newer spoken reply", async () =
   try {
     await act(async () => root.render(<Home />));
     await flush();
-    const button = container.querySelector<HTMLButtonElement>(".voice-button");
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Hold to talk to Zelo"]');
     assert.ok(button);
 
     await pressVoice(button);
@@ -250,7 +427,7 @@ test("late recorder callbacks leave a newer recording intact", async () => {
   try {
     await act(async () => root.render(<Home />));
     await flush();
-    const button = container.querySelector<HTMLButtonElement>(".voice-button");
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Hold to talk to Zelo"]');
     assert.ok(button);
     Object.defineProperty(button, "setPointerCapture", {
       configurable: true,
@@ -328,7 +505,7 @@ test("late transcription cancellation leaves a newer recording active", async ()
   try {
     await act(async () => root.render(<Home />));
     await flush();
-    const voiceButton = container.querySelector<HTMLButtonElement>(".voice-button");
+    const voiceButton = container.querySelector<HTMLButtonElement>('button[aria-label="Hold to talk to Zelo"]');
     const newButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="New conversation"]',
     );
@@ -394,7 +571,7 @@ test("keyboard hold records one voice turn without repeat starts", async () => {
   try {
     await act(async () => root.render(<Home />));
     await flush();
-    const button = container.querySelector<HTMLButtonElement>(".voice-button");
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Hold to talk to Zelo"]');
     assert.ok(button);
     button.focus();
 

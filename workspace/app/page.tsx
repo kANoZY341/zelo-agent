@@ -9,6 +9,8 @@ import {
   useState,
 } from "react";
 import { ControlDesk } from "@/components/ControlDesk";
+import { LiveVoiceCapture } from "@/lib/live-voice-capture";
+import { VoiceActivityDetector } from "@/lib/live-voice-activity";
 import type {
   Conversation,
   ConversationPage,
@@ -129,6 +131,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [coreHealthy, setCoreHealthy] = useState<boolean | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [liveListening, setLiveListening] = useState(false);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
   const conversationBodyRef = useRef<HTMLDivElement | null>(null);
@@ -140,6 +143,8 @@ export default function Home() {
   const voiceDiscardRecordingRef = useRef(false);
   const voiceTranscriptionAbortRef = useRef<AbortController | null>(null);
   const voiceInputGenerationRef = useRef(0);
+  const liveVoiceCaptureRef = useRef<LiveVoiceCapture | null>(null);
+  const sendPromptRef = useRef<(prompt: string, options: { speakResponse: boolean }) => Promise<void>>(async () => undefined);
   const voiceSynthesisAbortRef = useRef<AbortController | null>(null);
   const spokenAudioRef = useRef<HTMLAudioElement | null>(null);
   const spokenUrlRef = useRef<string | null>(null);
@@ -331,6 +336,8 @@ export default function Home() {
       cancelled = true;
       if (pollRef.current) clearTimeout(pollRef.current);
       voiceInputGenerationRef.current += 1;
+      liveVoiceCaptureRef.current?.stop();
+      liveVoiceCaptureRef.current = null;
       voiceTranscriptionAbortRef.current?.abort();
       voiceTranscriptionAbortRef.current = null;
       voiceDiscardRecordingRef.current = true;
@@ -345,6 +352,7 @@ export default function Home() {
   useEffect(() => {
     const cancelHeldRecording = () => {
       if (voiceHeldRef.current) cancelVoiceRecording();
+      if (liveVoiceCaptureRef.current) stopLiveVoice();
     };
     const cancelWhenHidden = () => {
       if (document.visibilityState === "hidden") cancelHeldRecording();
@@ -522,6 +530,7 @@ export default function Home() {
   ): Promise<void> {
     const prompt = rawPrompt.trim();
     if (!prompt || busy) return;
+    if (liveVoiceCaptureRef.current && !options.speakResponse) stopLiveVoice();
 
     const previousSubmission = pendingSubmissionRef.current;
     if (previousSubmission && previousSubmission.prompt !== prompt) {
@@ -631,6 +640,103 @@ export default function Home() {
     }
   }
 
+  sendPromptRef.current = sendPrompt;
+
+  function stopLiveVoice() {
+    if (!liveVoiceCaptureRef.current) return;
+    liveVoiceCaptureRef.current.stop();
+    liveVoiceCaptureRef.current = null;
+    voiceInputGenerationRef.current += 1;
+    voiceTranscriptionAbortRef.current?.abort();
+    voiceTranscriptionAbortRef.current = null;
+    stopVoicePlayback();
+    setLiveListening(false);
+    setVoiceState("idle");
+  }
+
+  function showDesk() {
+    stopLiveVoice();
+    setActiveView("desk");
+  }
+
+  async function toggleLiveVoice() {
+    if (liveVoiceCaptureRef.current) {
+      stopLiveVoice();
+      return;
+    }
+    if (busy || conversationLoading || voiceHeldRef.current || voiceState === "transcribing") return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("voice_recording_not_supported");
+      return;
+    }
+
+    stopVoicePlayback();
+    const capture = new LiveVoiceCapture({
+      detector: new VoiceActivityDetector({
+        threshold: 0.035, speechMs: 0, silenceMs: 800, maxUtteranceMs: 30_000,
+      }),
+      now: () => performance.now(),
+      onSpeechStart: () => {
+        stopVoicePlayback();
+        setVoiceState("recording");
+      },
+      onSpeechEnd: () => setVoiceState((current) => current === "recording" ? "idle" : current),
+      onAudio: async (blob) => {
+        if (liveVoiceCaptureRef.current !== capture) return;
+        const generation = voiceInputGenerationRef.current;
+        const conversation = activeConversationIdRef.current;
+        const controller = new AbortController();
+        voiceTranscriptionAbortRef.current?.abort();
+        voiceTranscriptionAbortRef.current = controller;
+        setVoiceState("transcribing");
+        try {
+          const response = await fetch("/api/voice/transcribe", {
+            method: "POST",
+            headers: {
+              ...WORKSPACE_HEADERS,
+              "Content-Type": blob.type.split(";", 1)[0] || "audio/webm",
+            },
+            body: blob,
+            signal: controller.signal,
+          });
+          const result = await parseJson<{ text: string }>(response);
+          if (
+            liveVoiceCaptureRef.current !== capture || controller.signal.aborted ||
+            voiceInputGenerationRef.current !== generation ||
+            activeConversationIdRef.current !== conversation
+          ) return;
+          const transcript = result.text.trim();
+          if (!transcript) throw new Error("voice_no_speech_detected");
+          setVoiceState("idle");
+          await sendPromptRef.current(transcript, { speakResponse: true });
+        } catch (voiceError) {
+          if (liveVoiceCaptureRef.current !== capture || voiceTranscriptionAbortRef.current !== controller) return;
+          if (!controller.signal.aborted) {
+            setVoiceState("idle");
+            setError(voiceError instanceof Error ? voiceError.message : "voice_transcription_failed");
+          }
+        } finally {
+          if (voiceTranscriptionAbortRef.current === controller) voiceTranscriptionAbortRef.current = null;
+        }
+      },
+      onError: (message) => {
+        if (liveVoiceCaptureRef.current !== capture) return;
+        stopLiveVoice();
+        setError(message);
+      },
+    });
+    liveVoiceCaptureRef.current = capture;
+    setError(null);
+    try {
+      await capture.start();
+      if (liveVoiceCaptureRef.current === capture) setLiveListening(true);
+    } catch (voiceError) {
+      if (liveVoiceCaptureRef.current !== capture) return;
+      stopLiveVoice();
+      setError(voiceError instanceof Error ? voiceError.message : "voice_recording_failed");
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     await sendPrompt(text);
@@ -638,6 +744,7 @@ export default function Home() {
 
   async function startVoiceRecording() {
     if (
+      liveVoiceCaptureRef.current ||
       busy ||
       conversationLoading ||
       voiceHeldRef.current ||
@@ -799,6 +906,7 @@ export default function Home() {
   }
 
   function invalidateVoiceInput() {
+    stopLiveVoice();
     voiceInputGenerationRef.current += 1;
     voiceTranscriptionAbortRef.current?.abort();
     voiceTranscriptionAbortRef.current = null;
@@ -842,7 +950,7 @@ export default function Home() {
         <button
           className={`rail-item ${activeView === "desk" ? "active" : ""}`}
           title="Control Desk"
-          onClick={() => setActiveView("desk")}
+          onClick={showDesk}
         >
           Desk
         </button>
@@ -922,7 +1030,7 @@ export default function Home() {
           <div className="topbar-actions">
             <button
               className="mobile-view-button"
-              onClick={() => setActiveView("desk")}
+              onClick={showDesk}
             >
               Desk
             </button>
@@ -1036,6 +1144,15 @@ export default function Home() {
               <div className="composer-actions">
                 <button
                   type="button"
+                  className={`voice-button ${liveListening ? "recording" : ""}`}
+                  aria-pressed={liveListening}
+                  onClick={() => void toggleLiveVoice()}
+                  disabled={!liveListening && (busy || conversationLoading || voiceState === "transcribing")}
+                >
+                  {liveListening ? "Stop live voice" : "Start live voice"}
+                </button>
+                <button
+                  type="button"
                   className={`voice-button ${voiceState === "recording" ? "recording" : ""}`}
                   onPointerDown={(event) => {
                     event.preventDefault();
@@ -1060,6 +1177,7 @@ export default function Home() {
                   disabled={
                     busy ||
                     conversationLoading ||
+                    liveListening ||
                     voiceState === "transcribing"
                   }
                   aria-label="Hold to talk to Zelo"
