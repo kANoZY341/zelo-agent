@@ -191,6 +191,81 @@ test("live voice is opt in and releases its microphone on window blur", async ()
   }
 });
 
+test("live voice offers a fresh capture after microphone disconnection", async () => {
+  const { default: Home } = await import("../app/page");
+  const originalFetch = globalThis.fetch;
+  const originalContext = globalThis.AudioContext;
+  const originalMediaDevices = (browser.navigator as unknown as Navigator).mediaDevices;
+  const container = browser.document.createElement("div") as unknown as HTMLElement;
+  browser.document.body.appendChild(container as unknown as never);
+  browser.localStorage.clear();
+  let requested = 0;
+  let stopped = 0;
+  let ended: (() => void) | undefined;
+
+  class SilentAudioContext {
+    state = "running";
+    async resume() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createAnalyser() { return { fftSize: 0, getFloatTimeDomainData(samples: Float32Array) { samples.fill(0); } }; }
+    async close() {}
+  }
+  installGlobal("AudioContext", SilentAudioContext);
+  Object.defineProperty(browser.navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: async () => {
+      requested += 1;
+      const track = {
+        addEventListener(_name: string, callback: () => void) { ended = callback; },
+        removeEventListener() {},
+        stop() { stopped += 1; },
+      };
+      return { getAudioTracks: () => [track], getTracks: () => [track] };
+    } },
+  });
+  globalThis.fetch = (input) => {
+    const url = String(input);
+    if (url === "/api/health") return Promise.resolve(json({ status: "healthy" }));
+    if (url.startsWith("/api/conversations?")) return Promise.resolve(json({ items: [], total: 0 }));
+    if (url.startsWith("/api/projects?")) return Promise.resolve(json({ items: [], total: 0 }));
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Home />));
+    await flush();
+    const button = container.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    assert.ok(button);
+    await act(async () => button.click());
+    await flush();
+    assert.equal(requested, 1);
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    assert.ok(ended);
+
+    await act(async () => ended?.());
+    await flush();
+    assert.equal(stopped, 1);
+    assert.equal(button.getAttribute("aria-pressed"), "false");
+    assert.match(button.textContent ?? "", /Reconnect live voice/);
+    assert.match(container.textContent ?? "", /Microphone disconnected/);
+
+    await act(async () => button.click());
+    await flush();
+    assert.equal(requested, 2);
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    assert.doesNotMatch(container.textContent ?? "", /Microphone disconnected/);
+    await act(async () => button.click());
+    assert.equal(stopped, 2);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+    installGlobal("AudioContext", originalContext);
+    Object.defineProperty(browser.navigator, "mediaDevices", { configurable: true, value: originalMediaDevices });
+  }
+});
+
 test("live voice transcribes a spoken turn through the conversation endpoint", async () => {
   const { default: Home } = await import("../app/page");
   const originalFetch = globalThis.fetch;
