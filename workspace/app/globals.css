@@ -1412,16 +1412,28 @@ h2 {
 
 @media (max-width: 560px) {
   .composer-footer {
-    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 10px 10px;
   }
 
   .composer-actions {
-    margin-left: auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 60px;
+    gap: 6px;
   }
 
   .voice-button {
-    min-width: 88px;
-    padding-left: 9px;
-    padding-right: 9px;
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 10px;
+  }
+
+  .composer-actions .send-button {
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }
