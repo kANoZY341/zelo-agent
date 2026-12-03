@@ -731,6 +731,7 @@ export default function Home() {
           setVoiceState("idle");
           await sendPrompt(transcript, { speakResponse: true });
         } catch (voiceError) {
+          if (voiceTranscriptionAbortRef.current !== controller) return;
           const aborted =
             controller.signal.aborted ||
             (voiceError instanceof DOMException && voiceError.name === "AbortError");
