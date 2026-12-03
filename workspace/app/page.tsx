@@ -666,10 +666,12 @@ export default function Home() {
       voiceChunksRef.current = [];
 
       recorder.ondataavailable = (dataEvent) => {
+        if (mediaRecorderRef.current !== recorder) return;
         if (dataEvent.data.size > 0) voiceChunksRef.current.push(dataEvent.data);
       };
 
       recorder.onerror = () => {
+        if (mediaRecorderRef.current !== recorder) return;
         voiceDiscardRecordingRef.current = true;
         stream.getTracks().forEach((track) => track.stop());
         mediaRecorderRef.current = null;
@@ -680,6 +682,7 @@ export default function Home() {
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
+        if (mediaRecorderRef.current !== recorder) return;
         mediaRecorderRef.current = null;
         mediaStreamRef.current = null;
 

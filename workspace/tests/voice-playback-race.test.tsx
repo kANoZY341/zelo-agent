@@ -28,6 +28,7 @@ installGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
 installGlobal("cancelAnimationFrame", clearTimeout);
 
 class FakeRecorder {
+  static instances: FakeRecorder[] = [];
   static isTypeSupported() {
     return false;
   }
@@ -38,7 +39,9 @@ class FakeRecorder {
   onstop: (() => void) | null = null;
   onerror: (() => void) | null = null;
 
-  constructor(_stream: MediaStream) {}
+  constructor(_stream: MediaStream) {
+    FakeRecorder.instances.push(this);
+  }
 
   start() {
     this.state = "recording";
@@ -214,6 +217,80 @@ test("stale playback callbacks cannot affect the newer spoken reply", async () =
       "an old audio error must not surface during a newer reply",
     );
     assert.equal(synthesis[2].signal.aborted, false);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("late recorder callbacks leave a newer recording intact", async () => {
+  const { default: Home } = await import("../app/page");
+  const originalFetch = globalThis.fetch;
+  const container = browser.document.createElement("div") as unknown as HTMLElement;
+  browser.document.body.appendChild(container as unknown as never);
+  browser.localStorage.clear();
+  FakeRecorder.instances = [];
+  const transcriptionBodies: Blob[] = [];
+
+  globalThis.fetch = (input, init) => {
+    const url = String(input);
+    if (url === "/api/health") return Promise.resolve(json({ status: "healthy" }));
+    if (url.startsWith("/api/conversations?")) {
+      return Promise.resolve(json({ items: [], total: 0 }));
+    }
+    if (url === "/api/voice/transcribe") {
+      transcriptionBodies.push(init?.body as Blob);
+      return Promise.resolve(json({ text: "" }));
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Home />));
+    await flush();
+    const button = container.querySelector<HTMLButtonElement>(".voice-button");
+    assert.ok(button);
+    Object.defineProperty(button, "setPointerCapture", {
+      configurable: true,
+      value: () => undefined,
+    });
+    const pointer = (type: string) => {
+      const event = new browser.Event(type, { bubbles: true });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      button.dispatchEvent(event as unknown as Event);
+    };
+
+    await act(async () => pointer("pointerdown"));
+    await flush();
+    const oldRecorder = FakeRecorder.instances[0];
+    assert.ok(oldRecorder);
+    act(() => oldRecorder.onerror?.());
+    await flush();
+
+    await act(async () => pointer("pointerdown"));
+    await flush();
+    assert.equal(FakeRecorder.instances.length, 2);
+    assert.match(button.textContent ?? "", /Release/);
+
+    act(() => oldRecorder.onerror?.());
+    await flush();
+    assert.match(button.textContent ?? "", /Release/);
+
+    act(() => oldRecorder.ondataavailable?.({ data: new Blob(["old"]) }));
+    await act(async () => oldRecorder.onstop?.());
+    await flush();
+    assert.match(
+      button.textContent ?? "",
+      /Release/,
+      "the newer recording must remain active after the old recorder stops",
+    );
+
+    await act(async () => pointer("pointerup"));
+    await flush();
+    assert.equal(transcriptionBodies.length, 1);
+    assert.equal(await transcriptionBodies[0].text(), "sample");
   } finally {
     await act(async () => root.unmount());
     container.remove();
