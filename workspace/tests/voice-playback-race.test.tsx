@@ -297,3 +297,73 @@ test("late recorder callbacks leave a newer recording intact", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("late transcription cancellation leaves a newer recording active", async () => {
+  const { default: Home } = await import("../app/page");
+  const originalFetch = globalThis.fetch;
+  const container = browser.document.createElement("div") as unknown as HTMLElement;
+  browser.document.body.appendChild(container as unknown as never);
+  browser.localStorage.clear();
+  FakeRecorder.instances = [];
+  const transcriptions: Array<{
+    signal: AbortSignal;
+    reject: (reason: unknown) => void;
+  }> = [];
+
+  globalThis.fetch = (input, init) => {
+    const url = String(input);
+    if (url === "/api/health") return Promise.resolve(json({ status: "healthy" }));
+    if (url.startsWith("/api/conversations?")) {
+      return Promise.resolve(json({ items: [], total: 0 }));
+    }
+    if (url === "/api/voice/transcribe") {
+      return new Promise<Response>((_resolve, reject) => {
+        transcriptions.push({ signal: init?.signal as AbortSignal, reject });
+      });
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Home />));
+    await flush();
+    const voiceButton = container.querySelector<HTMLButtonElement>(".voice-button");
+    const newButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="New conversation"]',
+    );
+    assert.ok(voiceButton);
+    assert.ok(newButton);
+
+    await pressVoice(voiceButton);
+    assert.equal(transcriptions.length, 1);
+    act(() => newButton.click());
+    await flush();
+    assert.equal(transcriptions[0].signal.aborted, true);
+
+    Object.defineProperty(voiceButton, "setPointerCapture", {
+      configurable: true,
+      value: () => undefined,
+    });
+    const pointerDown = new browser.Event("pointerdown", { bubbles: true });
+    Object.defineProperty(pointerDown, "pointerId", { value: 2 });
+    await act(async () => voiceButton.dispatchEvent(pointerDown as unknown as Event));
+    await flush();
+    assert.match(voiceButton.textContent ?? "", /Release/);
+
+    await act(async () => {
+      transcriptions[0].reject(new Error("late transcription failure"));
+    });
+    await flush();
+    assert.match(
+      voiceButton.textContent ?? "",
+      /Release/,
+      "an old transcription must not reset the new recording",
+    );
+    assert.equal(Boolean(container.querySelector(".error-banner")), false);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+  }
+});
