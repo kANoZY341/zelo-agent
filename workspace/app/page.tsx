@@ -129,6 +129,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const liveVoiceDisconnected = error === "voice_microphone_disconnected";
   const [coreHealthy, setCoreHealthy] = useState<boolean | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [liveListening, setLiveListening] = useState(false);
@@ -1120,7 +1121,13 @@ export default function Home() {
         </div>
 
         <form className="composer" onSubmit={submit}>
-          {error ? <div className="error-banner">{error}</div> : null}
+          {error ? (
+            <div className="error-banner">
+              {liveVoiceDisconnected
+                ? "Microphone disconnected. Select Reconnect live voice to continue."
+                : error}
+            </div>
+          ) : null}
           <div className="composer-box">
             <textarea
               value={text}
@@ -1149,7 +1156,11 @@ export default function Home() {
                   onClick={() => void toggleLiveVoice()}
                   disabled={!liveListening && (busy || conversationLoading || voiceState === "transcribing")}
                 >
-                  {liveListening ? "Stop live voice" : "Start live voice"}
+                  {liveListening
+                    ? "Stop live voice"
+                    : liveVoiceDisconnected
+                      ? "Reconnect live voice"
+                      : "Start live voice"}
                 </button>
                 <button
                   type="button"
