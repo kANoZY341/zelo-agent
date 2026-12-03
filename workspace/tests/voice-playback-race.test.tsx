@@ -367,3 +367,102 @@ test("late transcription cancellation leaves a newer recording active", async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+test("keyboard hold records one voice turn without repeat starts", async () => {
+  const { default: Home } = await import("../app/page");
+  const originalFetch = globalThis.fetch;
+  const container = browser.document.createElement("div") as unknown as HTMLElement;
+  browser.document.body.appendChild(container as unknown as never);
+  browser.localStorage.clear();
+  FakeRecorder.instances = [];
+  let transcriptions = 0;
+
+  globalThis.fetch = (input) => {
+    const url = String(input);
+    if (url === "/api/health") return Promise.resolve(json({ status: "healthy" }));
+    if (url.startsWith("/api/conversations?")) {
+      return Promise.resolve(json({ items: [], total: 0 }));
+    }
+    if (url === "/api/voice/transcribe") {
+      transcriptions += 1;
+      return Promise.resolve(json({ text: "" }));
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Home />));
+    await flush();
+    const button = container.querySelector<HTMLButtonElement>(".voice-button");
+    assert.ok(button);
+    button.focus();
+
+    const key = (type: string, repeat = false, keyValue = " ") => {
+      button.dispatchEvent(
+        new browser.KeyboardEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          key: keyValue,
+          repeat,
+        }) as unknown as Event,
+      );
+    };
+    await act(async () => key("keydown"));
+    await flush();
+    assert.match(button.textContent ?? "", /Release/);
+    await act(async () => key("keydown", true));
+    await flush();
+    assert.equal(FakeRecorder.instances.length, 1);
+
+    await act(async () => key("keyup"));
+    await flush();
+    assert.equal(transcriptions, 1);
+
+    await act(async () => key("keydown"));
+    await flush();
+    assert.match(button.textContent ?? "", /Release/);
+    act(() => browser.dispatchEvent(new browser.Event("blur")));
+    await flush();
+    assert.match(button.textContent ?? "", /Hold to talk/);
+    assert.equal(transcriptions, 1, "window focus loss must discard audio");
+
+    await act(async () => key("keydown"));
+    await flush();
+    assert.match(button.textContent ?? "", /Release/);
+    const visibility = Object.getOwnPropertyDescriptor(browser.document, "visibilityState");
+    Object.defineProperty(browser.document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    try {
+      act(() => browser.document.dispatchEvent(new browser.Event("visibilitychange")));
+      await flush();
+    } finally {
+      if (visibility) Object.defineProperty(browser.document, "visibilityState", visibility);
+      else Reflect.deleteProperty(browser.document, "visibilityState");
+    }
+    assert.match(button.textContent ?? "", /Hold to talk/);
+    assert.equal(transcriptions, 1, "a hidden tab must discard audio");
+
+    await act(async () => key("keydown"));
+    await flush();
+    assert.match(button.textContent ?? "", /Release/);
+    act(() => button.blur());
+    await flush();
+    assert.match(button.textContent ?? "", /Hold to talk/);
+    assert.equal(transcriptions, 1, "focus loss must discard the held recording");
+
+    button.focus();
+    await act(async () => key("keydown", false, "Enter"));
+    await flush();
+    assert.match(button.textContent ?? "", /Release/);
+    await act(async () => key("keyup", false, "Enter"));
+    await flush();
+    assert.equal(transcriptions, 2);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = originalFetch;
+  }
+});

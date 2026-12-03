@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  PointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -344,6 +343,22 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const cancelHeldRecording = () => {
+      if (voiceHeldRef.current) cancelVoiceRecording();
+    };
+    const cancelWhenHidden = () => {
+      if (document.visibilityState === "hidden") cancelHeldRecording();
+    };
+
+    window.addEventListener("blur", cancelHeldRecording);
+    document.addEventListener("visibilitychange", cancelWhenHidden);
+    return () => {
+      window.removeEventListener("blur", cancelHeldRecording);
+      document.removeEventListener("visibilitychange", cancelWhenHidden);
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
 
     const restore = async () => {
@@ -621,11 +636,11 @@ export default function Home() {
     await sendPrompt(text);
   }
 
-  async function startVoiceRecording(event: PointerEvent<HTMLButtonElement>) {
-    event.preventDefault();
+  async function startVoiceRecording() {
     if (
       busy ||
       conversationLoading ||
+      voiceHeldRef.current ||
       voiceState === "recording" ||
       voiceState === "transcribing"
     ) {
@@ -635,7 +650,6 @@ export default function Home() {
     stopVoicePlayback();
     voiceHeldRef.current = true;
     voiceDiscardRecordingRef.current = false;
-    event.currentTarget.setPointerCapture(event.pointerId);
 
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -672,6 +686,7 @@ export default function Home() {
 
       recorder.onerror = () => {
         if (mediaRecorderRef.current !== recorder) return;
+        voiceHeldRef.current = false;
         voiceDiscardRecordingRef.current = true;
         stream.getTracks().forEach((track) => track.stop());
         mediaRecorderRef.current = null;
@@ -1022,9 +1037,26 @@ export default function Home() {
                 <button
                   type="button"
                   className={`voice-button ${voiceState === "recording" ? "recording" : ""}`}
-                  onPointerDown={(event) => void startVoiceRecording(event)}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    void startVoiceRecording();
+                  }}
                   onPointerUp={stopVoiceRecording}
                   onPointerCancel={cancelVoiceRecording}
+                  onKeyDown={(event) => {
+                    if (event.key !== " " && event.key !== "Enter") return;
+                    event.preventDefault();
+                    if (!event.repeat) void startVoiceRecording();
+                  }}
+                  onKeyUp={(event) => {
+                    if (event.key !== " " && event.key !== "Enter") return;
+                    event.preventDefault();
+                    stopVoiceRecording();
+                  }}
+                  onBlur={() => {
+                    if (voiceHeldRef.current) cancelVoiceRecording();
+                  }}
                   disabled={
                     busy ||
                     conversationLoading ||
