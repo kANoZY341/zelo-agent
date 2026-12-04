@@ -99,6 +99,12 @@ def test_transcribe_is_bounded_and_uses_provider(monkeypatch):
         None,
         {"text": 123, "language": "en", "language_probability": 0.9, "model": "small"},
         {"text": "x" * 16_385, "language": "en", "language_probability": 0.9, "model": "small"},
+        {
+            "text": " " * 16_385 + "hello",
+            "language": "en",
+            "language_probability": 0.9,
+            "model": "small",
+        },
         {"text": "🔐" * 4_097, "language": "en", "language_probability": 0.9, "model": "small"},
         {
             "text": "secret\x00speech",
@@ -110,7 +116,7 @@ def test_transcribe_is_bounded_and_uses_provider(monkeypatch):
         {"text": "hello", "language": "en\nprivate", "language_probability": 0.9, "model": "small"},
         {"text": "hello", "language": "en", "language_probability": float("nan"), "model": "small"},
         {"text": "hello", "language": "en", "language_probability": True, "model": "small"},
-        {"text": "hello", "language": "en", "language_probability": 0.9, "model": "m" * 129},
+        {"text": "hello", "language": "en", "language_probability": 0.9, "model": None},
     ],
 )
 def test_transcribe_rejects_invalid_provider_results_without_echoing_them(monkeypatch, result):
@@ -165,6 +171,29 @@ def test_transcribe_returns_only_bounded_fields_and_refuses_silence(monkeypatch)
         )
         assert silent.status_code == 422
         assert silent.json() == {"detail": "voice_no_speech_detected"}
+
+
+@pytest.mark.parametrize("model", ["/private/models/صوت", "m" * 129, "../../local-model"])
+def test_transcribe_redacts_model_paths_without_refusing_valid_speech(monkeypatch, model):
+    monkeypatch.setenv("ZELO_VOICE_TOKEN", TOKEN)
+
+    class StubTranscriber:
+        def transcribe(self, _audio, _content_type):
+            return {
+                "text": "hello",
+                "language": "en",
+                "language_probability": 0.9,
+                "model": model,
+            }
+
+    monkeypatch.setattr(voice_app, "get_transcriber", lambda: StubTranscriber())
+    with TestClient(voice_app.app) as client:
+        response = client.post(
+            "/transcribe", headers={**auth(), "X-Audio-Type": "audio/ogg"}, content=b"audio"
+        )
+    assert response.status_code == 200
+    assert response.json()["model"] == "custom"
+    assert model not in response.text
 
 
 def test_synthesize_returns_wav_and_language_header(monkeypatch):

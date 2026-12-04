@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import math
 import os
+import re
 from time import monotonic
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -89,7 +90,10 @@ def _transcription_result(result: object) -> dict[str, object] | None:
 
     if type(result) is not dict or type(result.get("text")) is not str:
         raise ValueError("voice_transcription_result_invalid")
-    transcript = result["text"].strip()
+    raw_text = result["text"]
+    if len(raw_text) > CHANNEL_TEXT_BYTES:
+        raise ValueError("voice_transcription_result_invalid")
+    transcript = raw_text.strip()
     if not transcript:
         return None
     if len(transcript) > CHANNEL_TEXT_BYTES or "\x00" in transcript:
@@ -115,16 +119,19 @@ def _transcription_result(result: object) -> dict[str, object] | None:
         or not math.isfinite(probability)
         or not 0 <= probability <= 1
         or type(model) is not str
-        or not 1 <= len(model) <= 128
-        or not model.isascii()
-        or any(ord(char) < 32 or ord(char) > 126 for char in model)
+        or not model
     ):
         raise ValueError("voice_transcription_result_invalid")
+    # ZELO_STT_MODEL may be a private Unicode or long local filesystem path.
+    # Keep successful transcription usable while exposing only a short label.
+    public_model = (
+        model if len(model) <= 64 and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", model) else "custom"
+    )
     return {
         "text": transcript,
         "language": language,
         "language_probability": probability,
-        "model": model,
+        "model": public_model,
     }
 
 
