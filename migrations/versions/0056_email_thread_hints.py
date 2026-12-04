@@ -57,6 +57,14 @@ def upgrade() -> None:
         "email_thread_hints",
         ["thread_fingerprint"],
     )
+    op.execute(
+        "CREATE TRIGGER email_thread_hints_opaque_references "
+        "BEFORE INSERT ON email_thread_hints "
+        "WHEN EXISTS (SELECT 1 FROM json_each(NEW.reference_keys) "
+        "WHERE type != 'text' OR length(value) != 64 "
+        "OR value GLOB '*[^0-9a-f]*') "
+        "BEGIN SELECT RAISE(ABORT, 'email_thread_hints references must be opaque'); END"
+    )
     for operation in ("UPDATE", "DELETE"):
         op.execute(
             f"CREATE TRIGGER email_thread_hints_no_{operation.lower()} "

@@ -172,6 +172,29 @@ def test_email_hint_table_refuses_update_delete_and_replace(tmp_path):
             assert session.scalar(select(func.count()).select_from(EmailThreadHintRecord)) == 1
 
 
+@pytest.mark.parametrize("references", ['["<alice@example.com>"]', "[42]"])
+def test_email_hint_table_refuses_nonopaque_reference_elements(tmp_path, references):
+    with ledger(tmp_path) as (database, store):
+        identity = bind(database)
+        candidate = hints("<first@example.com>")
+        store.observe(identity, candidate, principal=OperatorPrincipal())
+        with pytest.raises(IntegrityError):
+            with database.transaction() as session:
+                session.execute(
+                    text(
+                        "INSERT INTO email_thread_hints "
+                        "SELECT account_key, :message_key, thread_fingerprint, NULL, "
+                        ":reference_keys, observed_at, operator_id, "
+                        "provider_authenticated, thread_verified, "
+                        "mind_admission_authority, delivery_authority "
+                        "FROM email_thread_hints LIMIT 1"
+                    ),
+                    {"message_key": "f" * 64, "reference_keys": references},
+                )
+        with database.read() as session:
+            assert session.scalar(select(func.count()).select_from(EmailThreadHintRecord)) == 1
+
+
 def test_existing_channel_binding_survives_email_hint_migration(tmp_path):
     database = Database(tmp_path / "upgrade.sqlite")
     try:
