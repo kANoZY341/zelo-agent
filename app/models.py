@@ -897,6 +897,51 @@ class ChannelIngressObservationRecord(Base):
     delivery_authority: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class EmailThreadHintRecord(Base):
+    """Append-only opaque email header ancestry, without provider or Mind authority."""
+
+    __tablename__ = "email_thread_hints"
+    __table_args__ = (
+        CheckConstraint(
+            "length(account_key) = 64 AND account_key NOT GLOB '*[^0-9a-f]*'",
+            name="ck_email_hint_account_key",
+        ),
+        CheckConstraint(
+            "length(message_key) = 64 AND message_key NOT GLOB '*[^0-9a-f]*'",
+            name="ck_email_hint_message_key",
+        ),
+        CheckConstraint(
+            "in_reply_to_key IS NULL OR (length(in_reply_to_key) = 64 "
+            "AND in_reply_to_key NOT GLOB '*[^0-9a-f]*')",
+            name="ck_email_hint_parent_key",
+        ),
+        CheckConstraint(
+            "json_type(reference_keys) = 'array' AND json_array_length(reference_keys) <= 32",
+            name="ck_email_hint_references",
+        ),
+        CheckConstraint("operator_id = 'ahmad'", name="ck_email_hint_operator"),
+        CheckConstraint("provider_authenticated = 0", name="ck_email_hint_provider"),
+        CheckConstraint("thread_verified = 0", name="ck_email_hint_thread"),
+        CheckConstraint("mind_admission_authority = 0", name="ck_email_hint_mind"),
+        CheckConstraint("delivery_authority = 0", name="ck_email_hint_delivery"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    message_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("channel_thread_bindings.thread_fingerprint"), index=True
+    )
+    in_reply_to_key: Mapped[str | None] = mapped_column(String(64))
+    reference_keys: Mapped[list[str]] = mapped_column(JSON)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    provider_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    thread_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    mind_admission_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+    delivery_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class ChannelOperatorAccountSelectionRecord(Base):
     """Inert, append-only operator selection; never provider authenticity."""
 
