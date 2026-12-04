@@ -93,7 +93,7 @@ def _preflight_ogg_opus_duration(media: bytes) -> None:
             raise ValueError("whatsapp_voice_note_media_header_invalid")
         segments = media[offset + 26]
         header_end = offset + 27 + segments
-        if segments == 0 or header_end > len(media):
+        if header_end > len(media):
             raise ValueError("whatsapp_voice_note_media_header_invalid")
         page_end = header_end + sum(media[offset + 27 : header_end])
         if page_end > len(media):

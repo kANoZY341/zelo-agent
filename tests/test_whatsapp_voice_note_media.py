@@ -173,6 +173,24 @@ def test_matching_digest_refuses_missing_final_page():
         )
 
 
+def test_zero_segment_ogg_page_is_allowed_between_complete_packets():
+    final_page = _AUDIO.rfind(b"OggS")
+    empty = bytearray(27)
+    empty[:4] = b"OggS"
+    empty[4] = 0
+    empty[14:18] = _AUDIO[14:18]
+    empty[18:22] = (2).to_bytes(4, "little")
+    empty[22:26] = _ogg_page_crc(empty).to_bytes(4, "little")
+    final = bytearray(_AUDIO[final_page:])
+    final[18:22] = (3).to_bytes(4, "little")
+    final[22:26] = _ogg_page_crc(final).to_bytes(4, "little")
+    valid = _AUDIO[:final_page] + empty + final
+    result = match_whatsapp_voice_note_media(
+        _event(hashlib.sha256(valid).digest()), bytes(valid), content_type="audio/ogg"
+    )
+    assert result.audio == valid
+
+
 @pytest.mark.parametrize(
     ("offset", "replacement"),
     [(5, b"\0"), (14, b"\0\0\0\0"), (18, b"\x03\0\0\0")],
