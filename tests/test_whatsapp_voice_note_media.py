@@ -12,6 +12,8 @@ import pytest
 from app.whatsapp_voice_note_events import extract_signed_whatsapp_voice_note_event
 from app.whatsapp_voice_note_media import (
     MAX_WHATSAPP_VOICE_NOTE_BYTES,
+    MAX_WHATSAPP_VOICE_NOTE_SECONDS,
+    _ogg_page_crc,
     match_whatsapp_voice_note_media,
 )
 
@@ -123,3 +125,79 @@ def test_boundary_refuses_a_forged_generic_signed_mime_type():
 
 def test_voice_note_limit_matches_existing_local_transcription_adapter():
     assert MAX_WHATSAPP_VOICE_NOTE_BYTES == 12 * 1024 * 1024
+
+
+def _with_final_granule(granule: int) -> bytes:
+    media = bytearray(_AUDIO)
+    final_page = media.rfind(b"OggS")
+    media[final_page + 6 : final_page + 14] = granule.to_bytes(8, "little")
+    media[final_page + 22 : final_page + 26] = _ogg_page_crc(media[final_page:]).to_bytes(
+        4, "little"
+    )
+    return bytes(media)
+
+
+def _with_final_page_bytes(offset: int, replacement: bytes) -> bytes:
+    media = bytearray(_AUDIO)
+    final_page = media.rfind(b"OggS")
+    media[final_page + offset : final_page + offset + len(replacement)] = replacement
+    media[final_page + 22 : final_page + 26] = _ogg_page_crc(media[final_page:]).to_bytes(
+        4, "little"
+    )
+    return bytes(media)
+
+
+def test_matching_digest_refuses_corrupt_page_and_trailing_bytes():
+    for corrupted in (_AUDIO[:-1] + b"\0", _AUDIO + b"junk", _AUDIO[:-1]):
+        with pytest.raises(ValueError, match="whatsapp_voice_note_media_header_invalid"):
+            match_whatsapp_voice_note_media(
+                _event(hashlib.sha256(corrupted).digest()), corrupted, content_type="audio/ogg"
+            )
+
+
+def test_matching_digest_refuses_oversized_duration_claim():
+    assert MAX_WHATSAPP_VOICE_NOTE_SECONDS == 300
+    corrupted = _with_final_granule(301 * 48_000)
+    with pytest.raises(ValueError, match="whatsapp_voice_note_media_duration_invalid"):
+        match_whatsapp_voice_note_media(
+            _event(hashlib.sha256(corrupted).digest()), corrupted, content_type="audio/ogg"
+        )
+
+
+def test_matching_digest_refuses_missing_final_page():
+    final_page = _AUDIO.rfind(b"OggS")
+    incomplete = _AUDIO[:final_page]
+    with pytest.raises(ValueError, match="whatsapp_voice_note_media_header_invalid"):
+        match_whatsapp_voice_note_media(
+            _event(hashlib.sha256(incomplete).digest()), incomplete, content_type="audio/ogg"
+        )
+
+
+def test_zero_segment_ogg_page_is_allowed_between_complete_packets():
+    final_page = _AUDIO.rfind(b"OggS")
+    empty = bytearray(27)
+    empty[:4] = b"OggS"
+    empty[4] = 0
+    empty[14:18] = _AUDIO[14:18]
+    empty[18:22] = (2).to_bytes(4, "little")
+    empty[22:26] = _ogg_page_crc(empty).to_bytes(4, "little")
+    final = bytearray(_AUDIO[final_page:])
+    final[18:22] = (3).to_bytes(4, "little")
+    final[22:26] = _ogg_page_crc(final).to_bytes(4, "little")
+    valid = _AUDIO[:final_page] + empty + final
+    result = match_whatsapp_voice_note_media(
+        _event(hashlib.sha256(valid).digest()), bytes(valid), content_type="audio/ogg"
+    )
+    assert result.audio == valid
+
+
+@pytest.mark.parametrize(
+    ("offset", "replacement"),
+    [(5, b"\0"), (14, b"\0\0\0\0"), (18, b"\x03\0\0\0")],
+)
+def test_matching_digest_refuses_missing_end_or_changed_stream_identity(offset, replacement):
+    corrupted = _with_final_page_bytes(offset, replacement)
+    with pytest.raises(ValueError, match="whatsapp_voice_note_media_header_invalid"):
+        match_whatsapp_voice_note_media(
+            _event(hashlib.sha256(corrupted).digest()), corrupted, content_type="audio/ogg"
+        )
