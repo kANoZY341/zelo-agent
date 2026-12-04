@@ -5,6 +5,7 @@ from __future__ import annotations
 import wave
 from io import BytesIO
 
+import pytest
 from fastapi.testclient import TestClient
 
 import voice_service.app as voice_app
@@ -90,6 +91,109 @@ def test_transcribe_is_bounded_and_uses_provider(monkeypatch):
         assert response.status_code == 200
         assert response.json()["text"] == "مرحبا Zelo"
         assert response.json()["language"] == "ar"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        None,
+        {"text": 123, "language": "en", "language_probability": 0.9, "model": "small"},
+        {"text": "x" * 16_385, "language": "en", "language_probability": 0.9, "model": "small"},
+        {
+            "text": " " * 16_385 + "hello",
+            "language": "en",
+            "language_probability": 0.9,
+            "model": "small",
+        },
+        {"text": "🔐" * 4_097, "language": "en", "language_probability": 0.9, "model": "small"},
+        {
+            "text": "secret\x00speech",
+            "language": "en",
+            "language_probability": 0.9,
+            "model": "small",
+        },
+        {"text": "\ud800", "language": "en", "language_probability": 0.9, "model": "small"},
+        {"text": "hello", "language": "en\nprivate", "language_probability": 0.9, "model": "small"},
+        {"text": "hello", "language": "en", "language_probability": float("nan"), "model": "small"},
+        {"text": "hello", "language": "en", "language_probability": True, "model": "small"},
+        {"text": "hello", "language": "en", "language_probability": 0.9, "model": None},
+    ],
+)
+def test_transcribe_rejects_invalid_provider_results_without_echoing_them(monkeypatch, result):
+    monkeypatch.setenv("ZELO_VOICE_TOKEN", TOKEN)
+
+    class StubTranscriber:
+        def transcribe(self, _audio, _content_type):
+            return result
+
+    monkeypatch.setattr(voice_app, "get_transcriber", lambda: StubTranscriber())
+    with TestClient(voice_app.app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/transcribe",
+            headers={**auth(), "X-Audio-Type": "audio/ogg"},
+            content=b"audio-fixture",
+        )
+    assert response.status_code == 503
+    assert response.json() == {"detail": "voice_transcription_failed"}
+    assert "private" not in response.text
+    assert "secret" not in response.text
+
+
+def test_transcribe_returns_only_bounded_fields_and_refuses_silence(monkeypatch):
+    monkeypatch.setenv("ZELO_VOICE_TOKEN", TOKEN)
+    result = {
+        "text": "  مرحبا Zelo  ",
+        "language": "ar",
+        "language_probability": 0.99,
+        "model": "small",
+        "private_extra": "must not reach browser",
+    }
+
+    class StubTranscriber:
+        def transcribe(self, _audio, _content_type):
+            return result
+
+    monkeypatch.setattr(voice_app, "get_transcriber", lambda: StubTranscriber())
+    with TestClient(voice_app.app) as client:
+        response = client.post(
+            "/transcribe", headers={**auth(), "X-Audio-Type": "audio/ogg"}, content=b"audio"
+        )
+        assert response.status_code == 200
+        assert response.json() == {
+            "text": "مرحبا Zelo",
+            "language": "ar",
+            "language_probability": 0.99,
+            "model": "small",
+        }
+        result["text"] = " \t "
+        silent = client.post(
+            "/transcribe", headers={**auth(), "X-Audio-Type": "audio/ogg"}, content=b"audio"
+        )
+        assert silent.status_code == 422
+        assert silent.json() == {"detail": "voice_no_speech_detected"}
+
+
+@pytest.mark.parametrize("model", ["/private/models/صوت", "m" * 129, "../../local-model"])
+def test_transcribe_redacts_model_paths_without_refusing_valid_speech(monkeypatch, model):
+    monkeypatch.setenv("ZELO_VOICE_TOKEN", TOKEN)
+
+    class StubTranscriber:
+        def transcribe(self, _audio, _content_type):
+            return {
+                "text": "hello",
+                "language": "en",
+                "language_probability": 0.9,
+                "model": model,
+            }
+
+    monkeypatch.setattr(voice_app, "get_transcriber", lambda: StubTranscriber())
+    with TestClient(voice_app.app) as client:
+        response = client.post(
+            "/transcribe", headers={**auth(), "X-Audio-Type": "audio/ogg"}, content=b"audio"
+        )
+    assert response.status_code == 200
+    assert response.json()["model"] == "custom"
+    assert model not in response.text
 
 
 def test_synthesize_returns_wav_and_language_header(monkeypatch):

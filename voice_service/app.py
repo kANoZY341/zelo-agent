@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import math
 import os
+import re
 from time import monotonic
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -12,6 +14,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.channel_contracts import CHANNEL_TEXT_BYTES
 from app.request_body_guard import MAX_VOICE_SYNTHESIS_BODY_BYTES, BoundedAuthenticatedBody
 from voice_service.providers import detect_tts_language, get_transcriber
 from voice_service.synthesis_worker import SynthesisWorker, SynthesisWorkerBusy
@@ -82,6 +85,56 @@ async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
+def _transcription_result(result: object) -> dict[str, object] | None:
+    """Project one local provider response without forwarding arbitrary fields."""
+
+    if type(result) is not dict or type(result.get("text")) is not str:
+        raise ValueError("voice_transcription_result_invalid")
+    raw_text = result["text"]
+    if len(raw_text) > CHANNEL_TEXT_BYTES:
+        raise ValueError("voice_transcription_result_invalid")
+    transcript = raw_text.strip()
+    if not transcript:
+        return None
+    if len(transcript) > CHANNEL_TEXT_BYTES or "\x00" in transcript:
+        raise ValueError("voice_transcription_result_invalid")
+    try:
+        encoded = transcript.encode("utf-8")
+    except UnicodeError:
+        raise ValueError("voice_transcription_result_invalid") from None
+    if len(encoded) > CHANNEL_TEXT_BYTES:
+        raise ValueError("voice_transcription_result_invalid")
+
+    language = result.get("language")
+    probability = result.get("language_probability")
+    model = result.get("model")
+    if (
+        type(language) is not str
+        or not 2 <= len(language) <= 16
+        or not language.isascii()
+        or not all(char.isalnum() or char == "-" for char in language)
+        or language.startswith("-")
+        or language.endswith("-")
+        or type(probability) not in (int, float)
+        or not math.isfinite(probability)
+        or not 0 <= probability <= 1
+        or type(model) is not str
+        or not model
+    ):
+        raise ValueError("voice_transcription_result_invalid")
+    # ZELO_STT_MODEL may be a private Unicode or long local filesystem path.
+    # Keep successful transcription usable while exposing only a short label.
+    public_model = (
+        model if len(model) <= 64 and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", model) else "custom"
+    )
+    return {
+        "text": transcript,
+        "language": language,
+        "language_probability": probability,
+        "model": public_model,
+    }
+
+
 @app.get("/health")
 def health(authorization: str | None = Header(default=None)) -> dict[str, str]:
     _authorize(authorization)
@@ -118,18 +171,20 @@ async def transcribe(
         "application/octet-stream",
     )
     try:
-        result = await run_in_threadpool(
-            get_transcriber().transcribe,
-            audio,
-            content_type,
+        result = _transcription_result(
+            await run_in_threadpool(
+                get_transcriber().transcribe,
+                audio,
+                content_type,
+            )
         )
-    except Exception as exc:
+    except Exception:
         raise HTTPException(
             status_code=503,
             detail="voice_transcription_failed",
-        ) from exc
+        ) from None
 
-    if not str(result.get("text", "")).strip():
+    if result is None:
         raise HTTPException(status_code=422, detail="voice_no_speech_detected")
     return result
 
