@@ -59,7 +59,7 @@ def _validate_input(decoded: BoundedDecodedVoiceNote, token: str, port: int) -> 
 
 def _json_object(raw: bytes) -> dict[str, object]:
     try:
-        result = json.loads(raw)
+        result = json.loads(raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError):
         raise ValueError("voice_note_transcription_response_invalid") from None
     if type(result) is not dict:

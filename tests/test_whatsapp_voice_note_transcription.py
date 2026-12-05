@@ -177,6 +177,18 @@ def test_handoff_rejects_compressed_response_before_reading_it():
         _run(transport=transport)
 
 
+def test_handoff_refuses_non_utf8_json_wire_encoding():
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(
+            200,
+            content='{"text":"hello"}'.encode("utf-16"),
+            headers={"Content-Type": "application/json"},
+        )
+    )
+    with pytest.raises(ValueError, match="voice_note_transcription_response_invalid"):
+        _run(transport=transport)
+
+
 def test_handoff_uses_stable_timeout_and_failure_categories():
     def timeout(request):
         raise httpx.ReadTimeout("private detail", request=request)
