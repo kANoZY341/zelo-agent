@@ -513,7 +513,7 @@ def test_populated_0052_upgrade_keeps_verified_turn_and_prepares_reply(settings)
         database.check_schema()
         with database.read() as session:
             assert session.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0056_email_thread_hints"
+                "0057_whatsapp_voice_notes"
             )
             assert session.get(ConversationTurn, turn_id).assistant_content == "Old verified reply"
             assert session.execute(text("PRAGMA foreign_key_check")).all() == []

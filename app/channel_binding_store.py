@@ -16,6 +16,7 @@ from app.models import (
     ChannelThreadBindingRecord,
     Conversation,
     VerifiedWhatsAppIngressRecord,
+    WhatsAppVoiceNoteObservationRecord,
     utcnow,
 )
 from app.storage import SessionStore
@@ -185,6 +186,13 @@ class ChannelBindingStore:
 
             if session.get(VerifiedWhatsAppIngressRecord, fingerprint) is not None:
                 raise ValueError("channel_message_already_verified")
+            if (
+                session.get(
+                    WhatsAppVoiceNoteObservationRecord, (ingress.account_key, ingress.message_key)
+                )
+                is not None
+            ):
+                raise ValueError("channel_voice_note_message_conflict")
             existing = session.get(ChannelIngressObservationRecord, fingerprint)
             if existing is not None:
                 stored = self._verified_observation(existing)
