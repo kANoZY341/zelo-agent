@@ -1039,6 +1039,58 @@ class ChannelOperatorAccountRevocationRecord(Base):
     revoked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class EmailOperatorAccountSelectionRecord(Base):
+    """Opaque operator mailbox choice; never proof of provider ownership."""
+
+    __tablename__ = "email_operator_account_selections"
+    __table_args__ = (
+        CheckConstraint(
+            "length(account_key)=64 AND account_key NOT GLOB '*[^0-9a-f]*' "
+            "AND account_key != lower(hex(zeroblob(32)))",
+            name="ck_email_selection_account_key",
+        ),
+        CheckConstraint(
+            "length(connector_identity)=64 AND connector_identity NOT GLOB '*[^0-9a-f]*' "
+            "AND connector_identity != lower(hex(zeroblob(32)))",
+            name="ck_email_selection_connector_identity",
+        ),
+        CheckConstraint("operator_id='ahmad'", name="ck_email_selection_operator"),
+        CheckConstraint("provider_authenticated=0", name="ck_email_selection_provider"),
+        CheckConstraint("mind_admission_authority=0", name="ck_email_selection_mind"),
+        CheckConstraint("delivery_authority=0", name="ck_email_selection_delivery"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    connector_identity: Mapped[str] = mapped_column(String(64))
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    selected_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    provider_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    mind_admission_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+    delivery_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EmailOperatorAccountRevocationRecord(Base):
+    """Irreversible refusal of an opaque mailbox account key."""
+
+    __tablename__ = "email_operator_account_revocations"
+    __table_args__ = (
+        CheckConstraint(
+            "length(account_key)=64 AND account_key NOT GLOB '*[^0-9a-f]*' "
+            "AND account_key != lower(hex(zeroblob(32)))",
+            name="ck_email_revocation_account_key",
+        ),
+        CheckConstraint("operator_id='ahmad'", name="ck_email_revocation_operator"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(
+        ForeignKey("email_operator_account_selections.account_key"), primary_key=True
+    )
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    revoked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class VerifiedWhatsAppIngressRecord(Base):
     """Signed, bound text admitted atomically with a reply-only Mind turn."""
 
