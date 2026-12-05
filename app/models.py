@@ -1203,6 +1203,50 @@ class WhatsAppSendResponseRecord(Base):
     transport_authority: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class WhatsAppStatusObservationRecord(Base):
+    """Append-only signed status claim bound to an inert outgoing response."""
+
+    __tablename__ = "whatsapp_status_observations"
+    __table_args__ = (
+        *(
+            CheckConstraint(
+                f"length({name})=64 AND {name} NOT GLOB '*[^0-9a-f]*'",
+                name=f"ck_whatsapp_status_{name}",
+            )
+            for name in (
+                "intent_fingerprint",
+                "account_key",
+                "recipient_key",
+                "message_key",
+                "app_secret_identity",
+                "event_digest",
+            )
+        ),
+        CheckConstraint(
+            "status IN ('sent','delivered','read','failed')", name="ck_whatsapp_status_kind"
+        ),
+        CheckConstraint("provider_authenticated=0", name="ck_whatsapp_status_provider"),
+        CheckConstraint("delivery_confirmed=0", name="ck_whatsapp_status_delivery"),
+        CheckConstraint("transport_authority=0", name="ck_whatsapp_status_transport"),
+        {"sqlite_with_rowid": False},
+    )
+
+    intent_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("whatsapp_send_responses.intent_fingerprint"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(16), primary_key=True)
+    account_key: Mapped[str] = mapped_column(String(64))
+    recipient_key: Mapped[str] = mapped_column(String(64))
+    message_key: Mapped[str] = mapped_column(String(64), index=True)
+    app_secret_identity: Mapped[str] = mapped_column(String(64))
+    event_digest: Mapped[str] = mapped_column(String(64))
+    provider_received_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    provider_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    delivery_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    transport_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class SkillLearningProposalRecord(Base):
     """Frozen candidate. Status is projected from append-only events."""
 
