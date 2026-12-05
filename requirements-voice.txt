@@ -2,3 +2,4 @@
 # Install exactly one provider-specific requirements file for TTS.
 -r requirements.txt
 faster-whisper==1.2.1
+av==16.0.1
