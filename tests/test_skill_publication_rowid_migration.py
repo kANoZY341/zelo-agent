@@ -26,7 +26,7 @@ _SKILL_LEDGER_TABLES = (
     "skill_publication_promotion_receipt_links",
 )
 _PREVIOUS = "0050_channel_ledger_replace_guards"
-_HEAD = "0057_whatsapp_voice_notes"
+_HEAD = "0058_whatsapp_status"
 
 
 def _upgrade(database: Database, target: str) -> None:
