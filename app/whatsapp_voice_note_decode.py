@@ -121,6 +121,8 @@ def decode_matched_voice_note(media: DigestMatchedVoiceNoteMedia) -> BoundedDeco
     _preflight_ogg_opus_duration(media.audio)
     if sys.platform != "linux" or not _BWRAP.is_file() or not os.access(_BWRAP, os.X_OK):
         raise RuntimeError("voice_note_decode_sandbox_unavailable")
+    if os.getuid() == 0 or os.geteuid() == 0:
+        raise RuntimeError("voice_note_decode_runtime_unavailable")
     venv = Path(sys.prefix).resolve()
     base_prefix = Path(sys.base_prefix).resolve()
     if (

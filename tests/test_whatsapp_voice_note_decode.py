@@ -73,6 +73,17 @@ def test_decode_fails_closed_without_bubblewrap(monkeypatch):
         decoder.decode_matched_voice_note(_media())
 
 
+def test_decode_refuses_root_runtime_before_dispatch(monkeypatch):
+    monkeypatch.setattr(decoder.os, "getuid", lambda: 0)
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("sandbox dispatched")
+
+    monkeypatch.setattr(decoder.subprocess, "run", unexpected)
+    with pytest.raises(RuntimeError, match="voice_note_decode_runtime_unavailable"):
+        decoder.decode_matched_voice_note(_media())
+
+
 def test_decode_returns_stable_failure_and_timeout_categories(monkeypatch):
     monkeypatch.setattr(
         decoder.subprocess,
