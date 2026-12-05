@@ -897,6 +897,52 @@ class ChannelIngressObservationRecord(Base):
     delivery_authority: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class WhatsAppVoiceNoteObservationRecord(Base):
+    """Append-only opaque voice-note replay evidence, without Mind authority."""
+
+    __tablename__ = "whatsapp_voice_note_observations"
+    __table_args__ = (
+        *(
+            CheckConstraint(
+                f"length({name}) = 64 AND {name} NOT GLOB '*[^0-9a-f]*'",
+                name=f"ck_voice_observation_{name}",
+            )
+            for name in (
+                "account_key",
+                "message_key",
+                "message_fingerprint",
+                "media_key",
+                "media_digest",
+                "transcript_digest",
+                "app_secret_identity",
+            )
+        ),
+        CheckConstraint("operator_id = 'ahmad'", name="ck_voice_observation_operator"),
+        CheckConstraint("provider_authenticated = 0", name="ck_voice_observation_provider"),
+        CheckConstraint("mind_admission_authority = 0", name="ck_voice_observation_mind"),
+        CheckConstraint("delivery_authority = 0", name="ck_voice_observation_delivery"),
+        UniqueConstraint("message_fingerprint", name="uq_voice_observation_fingerprint"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    message_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    message_fingerprint: Mapped[str] = mapped_column(String(64))
+    thread_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("channel_thread_bindings.thread_fingerprint"), index=True
+    )
+    media_key: Mapped[str] = mapped_column(String(64))
+    media_digest: Mapped[str] = mapped_column(String(64))
+    transcript_digest: Mapped[str] = mapped_column(String(64))
+    provider_received_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    app_secret_identity: Mapped[str] = mapped_column(String(64))
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    provider_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    mind_admission_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+    delivery_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class EmailThreadHintRecord(Base):
     """Append-only opaque email header ancestry, without provider or Mind authority."""
 

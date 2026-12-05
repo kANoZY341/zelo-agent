@@ -22,29 +22,15 @@ from app.models import (
     ChannelThreadBindingRecord,
     ConversationTurn,
     VerifiedWhatsAppIngressRecord,
+    WhatsAppVoiceNoteObservationRecord,
 )
 from app.schemas import ConversationTurnResponse
 from app.storage import SessionStore
+from app.whatsapp_app_secret_identity import whatsapp_app_secret_identity
 from app.whatsapp_opaque_ingress import prepare_unverified_whatsapp_ingress
 
 _MAX_AGE = timedelta(hours=24)
 _MAX_FUTURE = timedelta(minutes=5)
-_IDENTITY_DOMAIN = b"zelo-whatsapp-app-secret-identity-v1\0"
-
-
-def whatsapp_app_secret_identity(app_secret: bytes, identity_secret: bytes) -> str:
-    """Opaque identity of one Core-held Meta App Secret selection."""
-
-    if type(app_secret) is not bytes or not 16 <= len(app_secret) <= 512 or not any(app_secret):
-        raise ValueError("whatsapp_signature_secret_invalid")
-    if (
-        type(identity_secret) is not bytes
-        or not 32 <= len(identity_secret) <= 512
-        or not any(identity_secret)
-        or hmac.compare_digest(app_secret, identity_secret)
-    ):
-        raise ValueError("whatsapp_identity_secret_invalid")
-    return hmac.digest(identity_secret, _IDENTITY_DOMAIN + app_secret, "sha256").hex()
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +102,13 @@ class VerifiedWhatsAppTextAdmission:
             raise PermissionError("whatsapp_thread_identity_invalid")
 
         fingerprint = ingress.message_fingerprint()
+        if (
+            session.get(
+                WhatsAppVoiceNoteObservationRecord, (ingress.account_key, ingress.message_key)
+            )
+            is not None
+        ):
+            raise ValueError("whatsapp_voice_note_message_conflict")
         if session.get(ChannelIngressObservationRecord, fingerprint) is not None:
             raise ValueError("whatsapp_unverified_observation_conflict")
         existing = session.get(VerifiedWhatsAppIngressRecord, fingerprint)
