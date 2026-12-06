@@ -194,7 +194,7 @@ def test_upgrade_from_email_account_head_preserves_selection(settings):
         database.check_schema()
         with database.read() as session:
             assert session.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0060_twilio_account_selection"
+                "0061_twilio_status_observations"
             )
             assert (
                 session.scalar(text("SELECT COUNT(*) FROM email_operator_account_selections")) == 1

@@ -433,7 +433,7 @@ def test_populated_channel_ledger_survives_guard_upgrade_and_refuses_downgrade(s
         database.check_schema()
         with database.read() as session:
             assert session.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0060_twilio_account_selection"
+                "0061_twilio_status_observations"
             )
             assert session.execute(text("PRAGMA foreign_key_check")).all() == []
             foreign_keys = session.execute(
