@@ -124,6 +124,24 @@ def _opaque(secret: bytes, *, purpose: str, value: str) -> str:
     ).hexdigest()
 
 
+def derive_twilio_account_number_keys(
+    *, account_sid: str, called_number: str, identity_secret: bytes
+) -> tuple[str, str]:
+    """Key trusted configuration values; this does not prove account control."""
+
+    if (
+        type(account_sid) is not str
+        or _SID_ACCOUNT.fullmatch(account_sid) is None
+        or type(called_number) is not str
+        or _E164.fullmatch(called_number) is None
+    ):
+        raise ValueError("twilio_voice_account_number_invalid")
+    return (
+        _opaque(identity_secret, purpose="account", value=account_sid),
+        _opaque(identity_secret, purpose="called", value=f"{account_sid}:{called_number}"),
+    )
+
+
 def project_signed_twilio_voice_call(
     *,
     public_url: str,
@@ -162,11 +180,14 @@ def project_signed_twilio_voice_call(
         or status not in _STATUSES
     ):
         raise ValueError("twilio_voice_call_shape_invalid")
+    account_key, called_key = derive_twilio_account_number_keys(
+        account_sid=account, called_number=called, identity_secret=identity_secret
+    )
     return SignedTwilioVoiceClaim(
-        account_key=_opaque(identity_secret, purpose="account", value=account),
+        account_key=account_key,
         call_key=_opaque(identity_secret, purpose="call", value=f"{account}:{call}"),
         caller_key=_opaque(identity_secret, purpose="caller", value=f"{account}:{caller}"),
-        called_key=_opaque(identity_secret, purpose="called", value=f"{account}:{called}"),
+        called_key=called_key,
         event_key=_opaque(
             identity_secret,
             purpose="event",
