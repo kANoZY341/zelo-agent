@@ -1,20 +1,21 @@
 """Signed Twilio call-progress callback shape without live call authority."""
 
 import re
-from calendar import day_abbr
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
+from datetime import UTC, datetime
 
 from app.twilio_operator_accounts import twilio_auth_token_identity
 from app.twilio_voice_shape import project_signed_twilio_voice_call, verify_twilio_voice_form
 
 _SEQUENCE = re.compile(r"0|[1-9][0-9]{0,6}\Z", re.ASCII)
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _TIMESTAMP = re.compile(
     r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), "
-    r"(0?[1-9]|[12][0-9]|3[01]) "
-    r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
-    r"[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} \+0000\Z",
+    r"(?P<day>0?[1-9]|[12][0-9]|3[01]) "
+    r"(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"(?P<year>[0-9]{4}) (?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):"
+    r"(?P<second>[0-9]{2}) \+0000\Z",
     re.ASCII,
 )
 
@@ -64,21 +65,30 @@ def project_signed_twilio_status_callback(
     )
     sequence = fields.get("SequenceNumber")
     timestamp = fields.get("Timestamp")
+    match = _TIMESTAMP.fullmatch(timestamp) if type(timestamp) is str else None
     if (
         fields.get("CallbackSource") != "call-progress-events"
         or type(sequence) is not str
         or _SEQUENCE.fullmatch(sequence) is None
-        or type(timestamp) is not str
-        or _TIMESTAMP.fullmatch(timestamp) is None
+        or match is None
     ):
         raise ValueError("twilio_status_callback_shape_invalid")
-    try:
-        provider_timestamp = parsedate_to_datetime(timestamp)
-    except (IndexError, OverflowError, TypeError, ValueError):
-        raise ValueError("twilio_status_callback_shape_invalid") from None
-    if provider_timestamp.tzinfo is None or provider_timestamp.utcoffset() != timedelta(0):
+    year = int(match.group("year"))
+    if year < 1900:
         raise ValueError("twilio_status_callback_shape_invalid")
-    if day_abbr[provider_timestamp.weekday()] != timestamp[:3]:
+    try:
+        provider_timestamp = datetime(
+            year,
+            _MONTHS.index(match.group("month")) + 1,
+            int(match.group("day")),
+            int(match.group("hour")),
+            int(match.group("minute")),
+            int(match.group("second")),
+            tzinfo=UTC,
+        )
+    except ValueError:
+        raise ValueError("twilio_status_callback_shape_invalid") from None
+    if _WEEKDAYS[provider_timestamp.weekday()] != timestamp[:3]:
         raise ValueError("twilio_status_callback_shape_invalid")
     return SignedTwilioStatusClaim(
         account_key=call.account_key,
@@ -88,5 +98,5 @@ def project_signed_twilio_status_callback(
         auth_token_identity=twilio_auth_token_identity(auth_token, identity_secret),
         sequence_number=int(sequence),
         status=call.status,
-        provider_timestamp=provider_timestamp.astimezone(UTC),
+        provider_timestamp=provider_timestamp,
     )
