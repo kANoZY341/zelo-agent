@@ -89,6 +89,8 @@ def test_out_of_order_sequences_are_claims_only():
         {"Timestamp": "yesterday"},
         {"Timestamp": "Sun, 06 Dec 2026 12:00:00 -0500"},
         {"Timestamp": "Sun, 06 Dec 2026 12:00:00 -0000"},
+        {"Timestamp": "Mon, 06 Dec 2026 12:00:00 +0000"},
+        {"Timestamp": "Sun, 06 Dec 2026 12:00:00 +0000 extra"},
         {"Direction": "outbound-api"},
     ],
 )
