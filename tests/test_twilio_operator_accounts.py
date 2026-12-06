@@ -4,10 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
-from sqlalchemy import func, select, text
+from alembic import command
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import OperatorPrincipal
+from app.database import Database, migration_config
 from app.models import (
     ConversationTurn,
     TwilioOperatorAccountRevocationRecord,
@@ -169,3 +171,35 @@ def test_database_refuses_mutation_replacement_and_authority(database):
                 ),
                 {"account": "d" * 64, "called": CALLED, "token": TOKEN_ID},
             )
+
+
+def test_upgrade_from_email_account_head_preserves_selection(settings):
+    database = Database(settings.database_path)
+    try:
+        with database.engine.connect() as connection:
+            config = migration_config()
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0059_email_account_selection")
+        with database.transaction() as session:
+            session.execute(
+                text(
+                    "INSERT INTO email_operator_account_selections "
+                    "(account_key,connector_identity,operator_id,selected_at,"
+                    "provider_authenticated,mind_admission_authority,delivery_authority) "
+                    "VALUES (:account,:connector,'ahmad',CURRENT_TIMESTAMP,0,0,0)"
+                ),
+                {"account": ACCOUNT, "connector": CALLED},
+            )
+        database.migrate()
+        database.check_schema()
+        with database.read() as session:
+            assert session.scalar(text("SELECT version_num FROM alembic_version")) == (
+                "0060_twilio_account_selection"
+            )
+            assert (
+                session.scalar(text("SELECT COUNT(*) FROM email_operator_account_selections")) == 1
+            )
+            assert session.execute(text("PRAGMA foreign_key_check")).all() == []
+        assert "twilio_operator_account_selections" in inspect(database.engine).get_table_names()
+    finally:
+        database.close()

@@ -26,7 +26,7 @@ _SKILL_LEDGER_TABLES = (
     "skill_publication_promotion_receipt_links",
 )
 _PREVIOUS = "0050_channel_ledger_replace_guards"
-_HEAD = "0059_email_account_selection"
+_HEAD = "0060_twilio_account_selection"
 
 
 def _upgrade(database: Database, target: str) -> None:

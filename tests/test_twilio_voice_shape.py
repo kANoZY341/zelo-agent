@@ -7,7 +7,11 @@ from urllib.parse import urlencode
 
 import pytest
 
-from app.twilio_voice_shape import project_signed_twilio_voice_call, verify_twilio_voice_form
+from app.twilio_voice_shape import (
+    derive_twilio_account_number_keys,
+    project_signed_twilio_voice_call,
+    verify_twilio_voice_form,
+)
 
 URL = "https://example.com/zelo/voice?version=1"
 AUTH_TOKEN = b"offline-fixture-token"
@@ -66,6 +70,11 @@ def test_official_twilio_hmac_vector_with_query_and_post_fields():
 
 def test_signed_call_is_opaque_inert_and_exact_repeat_stable():
     first = project()
+    assert derive_twilio_account_number_keys(
+        account_sid=FIELDS["AccountSid"],
+        called_number=FIELDS["To"],
+        identity_secret=IDENTITY,
+    ) == (first.account_key, first.called_key)
     assert first == project()
     assert first.status == "ringing"
     assert all(
