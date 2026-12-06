@@ -1091,6 +1091,55 @@ class EmailOperatorAccountRevocationRecord(Base):
     revoked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class TwilioOperatorAccountSelectionRecord(Base):
+    """Opaque phone-account choice; never proof of account or call authority."""
+
+    __tablename__ = "twilio_operator_account_selections"
+    __table_args__ = (
+        *(
+            CheckConstraint(
+                f"length({column})=64 AND {column} NOT GLOB '*[^0-9a-f]*' "
+                f"AND {column} != lower(hex(zeroblob(32)))",
+                name=f"ck_twilio_selection_{column}",
+            )
+            for column in ("account_key", "called_key", "auth_token_identity")
+        ),
+        CheckConstraint("operator_id='ahmad'", name="ck_twilio_selection_operator"),
+        CheckConstraint("provider_authenticated=0", name="ck_twilio_selection_provider"),
+        CheckConstraint("call_authority=0", name="ck_twilio_selection_call_authority"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    called_key: Mapped[str] = mapped_column(String(64))
+    auth_token_identity: Mapped[str] = mapped_column(String(64))
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    selected_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    provider_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    call_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class TwilioOperatorAccountRevocationRecord(Base):
+    """Irreversible refusal of one opaque phone-account key."""
+
+    __tablename__ = "twilio_operator_account_revocations"
+    __table_args__ = (
+        CheckConstraint(
+            "length(account_key)=64 AND account_key NOT GLOB '*[^0-9a-f]*' "
+            "AND account_key != lower(hex(zeroblob(32)))",
+            name="ck_twilio_revocation_account_key",
+        ),
+        CheckConstraint("operator_id='ahmad'", name="ck_twilio_revocation_operator"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(
+        ForeignKey("twilio_operator_account_selections.account_key"), primary_key=True
+    )
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    revoked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class VerifiedWhatsAppIngressRecord(Base):
     """Signed, bound text admitted atomically with a reply-only Mind turn."""
 
