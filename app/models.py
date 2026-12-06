@@ -1140,6 +1140,54 @@ class TwilioOperatorAccountRevocationRecord(Base):
     revoked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class TwilioCallStatusObservationRecord(Base):
+    """Append-only signed progress claim, never a live call-state decision."""
+
+    __tablename__ = "twilio_call_status_observations"
+    __table_args__ = (
+        *(
+            CheckConstraint(
+                f"length({column})=64 AND {column} NOT GLOB '*[^0-9a-f]*' "
+                f"AND {column} != lower(hex(zeroblob(32)))",
+                name=f"ck_twilio_status_{column}",
+            )
+            for column in (
+                "account_key",
+                "call_key",
+                "called_key",
+                "auth_token_identity",
+                "event_key",
+            )
+        ),
+        CheckConstraint(
+            "sequence_number>=0 AND sequence_number<=9999999",
+            name="ck_twilio_status_sequence",
+        ),
+        CheckConstraint(
+            "status IN ('ringing','in-progress','completed','busy',"
+            "'failed','no-answer','canceled')",
+            name="ck_twilio_status_kind",
+        ),
+        CheckConstraint("provider_authenticated=0", name="ck_twilio_status_provider"),
+        CheckConstraint("call_state_authority=0", name="ck_twilio_status_authority"),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(
+        ForeignKey("twilio_operator_account_selections.account_key"), primary_key=True
+    )
+    call_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sequence_number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    called_key: Mapped[str] = mapped_column(String(64))
+    auth_token_identity: Mapped[str] = mapped_column(String(64))
+    event_key: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    provider_timestamp: Mapped[datetime] = mapped_column(UTCDateTime)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    provider_authenticated: Mapped[bool] = mapped_column(Boolean, default=False)
+    call_state_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class VerifiedWhatsAppIngressRecord(Base):
     """Signed, bound text admitted atomically with a reply-only Mind turn."""
 

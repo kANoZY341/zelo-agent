@@ -600,7 +600,7 @@ def test_campaign_control_migration_preserves_existing_campaign_state(settings):
         with database.read() as session:
             assert (
                 session.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0060_twilio_account_selection"
+                == "0061_twilio_status_observations"
             )
             assert session.scalar(text("SELECT COUNT(*) FROM campaigns")) == 1
             assert session.scalar(text("SELECT COUNT(*) FROM campaign_task_links")) == 1
