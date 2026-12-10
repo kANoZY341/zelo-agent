@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -38,10 +38,10 @@ class UntrustedEmailMailboxIdentity:
     provider: EmailProvider
     account_key: str
     address_key: str
-    provider_authenticated: bool = False
-    selected_account_bound: bool = False
-    mailbox_authority: bool = False
-    send_authority: bool = False
+    provider_authenticated: bool = field(default=False, init=False)
+    selected_account_bound: bool = field(default=False, init=False)
+    mailbox_authority: bool = field(default=False, init=False)
+    send_authority: bool = field(default=False, init=False)
 
 
 async def read_untrusted_email_mailbox_identity(

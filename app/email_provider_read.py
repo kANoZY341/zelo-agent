@@ -94,9 +94,14 @@ def _json_object(raw: bytes) -> dict:
             result[key] = value
         return result
 
+    def invalid_constant(_value: str) -> object:
+        raise ValueError("email_provider_response_invalid")
+
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
-    except (UnicodeError, ValueError):
+        value = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_constant
+        )
+    except (RecursionError, UnicodeError, ValueError):
         raise ValueError("email_provider_response_invalid") from None
     if type(value) is not dict:
         raise ValueError("email_provider_response_invalid")

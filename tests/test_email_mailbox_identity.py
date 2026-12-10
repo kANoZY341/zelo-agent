@@ -5,7 +5,10 @@ import asyncio
 import httpx
 import pytest
 
-from app.email_mailbox_identity import read_untrusted_email_mailbox_identity
+from app.email_mailbox_identity import (
+    UntrustedEmailMailboxIdentity,
+    read_untrusted_email_mailbox_identity,
+)
 
 SECRET = b"s" * 32
 
@@ -72,6 +75,16 @@ def test_provider_and_identity_secret_scope_keys():
     assert gmail.account_key != other_secret.account_key
 
 
+def test_authority_flags_cannot_be_supplied_by_caller():
+    with pytest.raises(TypeError):
+        UntrustedEmailMailboxIdentity(
+            provider="gmail",
+            account_key="a" * 64,
+            address_key="b" * 64,
+            provider_authenticated=True,
+        )
+
+
 @pytest.mark.parametrize(
     "provider,payload",
     [
@@ -98,6 +111,7 @@ def test_bad_profile_refused(provider, payload):
         httpx.Response(200, headers={"content-encoding": "gzip"}, content=b"x"),
         httpx.Response(200, content=b"x" * 8193),
         httpx.Response(200, content=b'{"emailAddress":"a@b.com","emailAddress":"a@b.com"}'),
+        httpx.Response(200, content=b'{"emailAddress":"a@b.com","extra":NaN}'),
     ],
 )
 def test_response_refusals(response):
