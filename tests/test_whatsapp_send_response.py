@@ -337,7 +337,7 @@ def test_populated_0054_upgrade_preserves_attempt_and_allows_observation(setting
         old_database.check_schema()
         with old_database.read() as session:
             assert session.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0061_twilio_status_observations"
+                "0062_email_verified_ingress"
             )
             assert session.get(ConversationTurn, turn_id).assistant_content == (
                 "Preserved exact reply"

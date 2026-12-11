@@ -1228,6 +1228,76 @@ class VerifiedWhatsAppIngressRecord(Base):
     conversation_turn_id: Mapped[str] = mapped_column(ForeignKey("conversation_turns.id"))
 
 
+class VerifiedEmailIngressRecord(Base):
+    """Selected provider-read email admitted with one reply-only Mind turn."""
+
+    __tablename__ = "email_verified_ingress"
+    __table_args__ = (
+        UniqueConstraint("message_key", name="uq_email_verified_provider_message"),
+        UniqueConstraint("thread_fingerprint", "message_key", name="uq_email_verified_message"),
+        UniqueConstraint("conversation_turn_id", name="uq_email_verified_turn"),
+        *(
+            CheckConstraint(
+                f"length({name})=64 AND {name} NOT GLOB '*[^0-9a-f]*'",
+                name=f"ck_email_verified_{name}",
+            )
+            for name in (
+                "message_fingerprint",
+                "message_key",
+                "text_sha256",
+                "connector_identity",
+            )
+        ),
+        {"sqlite_with_rowid": False},
+    )
+
+    message_fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("channel_thread_bindings.thread_fingerprint")
+    )
+    message_key: Mapped[str] = mapped_column(String(64))
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    provider_received_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    admitted_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    connector_identity: Mapped[str] = mapped_column(String(64))
+    conversation_turn_id: Mapped[str] = mapped_column(ForeignKey("conversation_turns.id"))
+
+
+class EmailInboundApprovalRecord(Base):
+    """Ahmad's explicit approval of one exact connected email message."""
+
+    __tablename__ = "email_inbound_approvals"
+    __table_args__ = (
+        UniqueConstraint("message_key", name="uq_email_inbound_approval_message"),
+        *(
+            CheckConstraint(
+                f"length({name})=64 AND {name} NOT GLOB '*[^0-9a-f]*'",
+                name=f"ck_email_approval_{name}",
+            )
+            for name in (
+                "message_fingerprint",
+                "thread_fingerprint",
+                "message_key",
+                "text_sha256",
+                "connector_identity",
+            )
+        ),
+        CheckConstraint("operator_id='ahmad'", name="ck_email_approval_operator"),
+        {"sqlite_with_rowid": False},
+    )
+
+    message_fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("channel_thread_bindings.thread_fingerprint")
+    )
+    message_key: Mapped[str] = mapped_column(String(64))
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    provider_received_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    connector_identity: Mapped[str] = mapped_column(String(64))
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    approved_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class WhatsAppReplyIntentRecord(Base):
     """Operator-prepared exact reply to one verified WhatsApp turn; no send authority."""
 
