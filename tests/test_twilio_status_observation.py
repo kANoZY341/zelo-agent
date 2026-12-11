@@ -185,7 +185,7 @@ def test_upgrade_from_phone_selection_preserves_choice(settings):
         )
         with database.read() as session:
             assert session.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0065_email_send_response"
+                "0066_twilio_media_sessions"
             )
             assert session.execute(text("PRAGMA foreign_key_check")).all() == []
         assert "twilio_call_status_observations" in inspect(database.engine).get_table_names()

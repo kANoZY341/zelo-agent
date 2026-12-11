@@ -1194,6 +1194,7 @@ class TwilioMediaSessionIssueRecord(Base):
     __tablename__ = "twilio_media_session_issues"
     __table_args__ = (
         UniqueConstraint("token_digest", name="uq_twilio_media_token_digest"),
+        CheckConstraint("expires_at>issued_at", name="ck_twilio_media_issue_expiry"),
         *(
             CheckConstraint(
                 f"length({column})=64 AND {column} NOT GLOB '*[^0-9a-f]*' "
