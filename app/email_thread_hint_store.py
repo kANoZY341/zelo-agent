@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from sqlalchemy.orm import Session
+
 from app.auth import OperatorPrincipal
 from app.channel_binding_store import ChannelBindingStore, _require_ahmad
 from app.channel_contracts import ChannelThreadBindingSpec
@@ -108,44 +110,58 @@ class EmailThreadHintStore:
         if identity.channel != "email":
             raise ValueError("email_thread_required")
         _validate_hints(hints)
-        fingerprint = identity.fingerprint()
         with self.database.transaction() as session:
-            binding = session.get(ChannelThreadBindingRecord, fingerprint)
-            if binding is None:
-                raise ValueError("email_thread_unbound")
-            ChannelBindingStore._verified_binding(binding)
+            return self._observe_in_session(session, identity, hints, principal=principal)
+
+    def _observe_in_session(
+        self,
+        session: Session,
+        identity: ChannelThreadBindingSpec,
+        hints: UntrustedEmailThreadHints,
+        *,
+        principal: OperatorPrincipal,
+    ) -> tuple[ObservedEmailThreadHint, bool]:
+        """Share the existing append-only check with a larger Core transaction."""
+
+        _require_ahmad(principal)
+        _validate_hints(hints)
+        fingerprint = identity.fingerprint()
+        binding = session.get(ChannelThreadBindingRecord, fingerprint)
+        if binding is None:
+            raise ValueError("email_thread_unbound")
+        ChannelBindingStore._verified_binding(binding)
+        if (
+            binding.channel != "email"
+            or binding.account_key != identity.account_key
+            or binding.sender_key != identity.sender_key
+            or binding.thread_key != identity.thread_key
+        ):
+            raise ValueError("email_thread_binding_invalid")
+        existing = session.get(EmailThreadHintRecord, (identity.account_key, hints.message_key))
+        if existing is not None:
+            observed = self._verified(existing)
             if (
-                binding.channel != "email"
-                or binding.account_key != identity.account_key
-                or binding.sender_key != identity.sender_key
-                or binding.thread_key != identity.thread_key
+                observed.thread_fingerprint != fingerprint
+                or observed.in_reply_to_key != hints.in_reply_to_key
+                or observed.reference_keys != hints.reference_keys
             ):
-                raise ValueError("email_thread_binding_invalid")
-            existing = session.get(EmailThreadHintRecord, (identity.account_key, hints.message_key))
-            if existing is not None:
-                observed = self._verified(existing)
-                if (
-                    observed.thread_fingerprint != fingerprint
-                    or observed.in_reply_to_key != hints.in_reply_to_key
-                    or observed.reference_keys != hints.reference_keys
-                ):
-                    raise ValueError("email_thread_hint_replay_conflict")
-                return observed, False
-            row = EmailThreadHintRecord(
-                account_key=identity.account_key,
-                message_key=hints.message_key,
-                thread_fingerprint=fingerprint,
-                in_reply_to_key=hints.in_reply_to_key,
-                reference_keys=list(hints.reference_keys),
-                operator_id=principal.subject,
-                provider_authenticated=False,
-                thread_verified=False,
-                mind_admission_authority=False,
-                delivery_authority=False,
-            )
-            session.add(row)
-            session.flush()
-            return self._verified(row), True
+                raise ValueError("email_thread_hint_replay_conflict")
+            return observed, False
+        row = EmailThreadHintRecord(
+            account_key=identity.account_key,
+            message_key=hints.message_key,
+            thread_fingerprint=fingerprint,
+            in_reply_to_key=hints.in_reply_to_key,
+            reference_keys=list(hints.reference_keys),
+            operator_id=principal.subject,
+            provider_authenticated=False,
+            thread_verified=False,
+            mind_admission_authority=False,
+            delivery_authority=False,
+        )
+        session.add(row)
+        session.flush()
+        return self._verified(row), True
 
     def get(
         self,

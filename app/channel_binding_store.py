@@ -169,57 +169,65 @@ class ChannelBindingStore:
 
         _require_ahmad(principal)
         ingress = ChannelTextIngress.model_validate(ingress.model_dump(mode="python"), strict=True)
+        with self.database.transaction() as session:
+            return self._observe_unverified_in_session(session, ingress, principal=principal)
+
+    def _observe_unverified_in_session(
+        self, session: Session, ingress: ChannelTextIngress, *, principal: OperatorPrincipal
+    ) -> tuple[ObservedChannelMessage, bool]:
+        """Share the existing observation checks with a larger Core transaction."""
+
+        _require_ahmad(principal)
         thread_fingerprint = ingress.conversation_fingerprint()
         fingerprint = ingress.message_fingerprint()
-        with self.database.transaction() as session:
-            binding = self._get_thread(session, thread_fingerprint)
-            if binding is None:
-                raise ValueError("channel_thread_unbound")
-            self._verified_binding(binding)
-            if (
-                binding.channel != ingress.channel
-                or binding.account_key != ingress.account_key
-                or binding.sender_key != ingress.sender_key
-                or binding.thread_key != ingress.thread_key
-            ):
-                raise ValueError("channel_binding_identity_invalid")
+        binding = self._get_thread(session, thread_fingerprint)
+        if binding is None:
+            raise ValueError("channel_thread_unbound")
+        self._verified_binding(binding)
+        if (
+            binding.channel != ingress.channel
+            or binding.account_key != ingress.account_key
+            or binding.sender_key != ingress.sender_key
+            or binding.thread_key != ingress.thread_key
+        ):
+            raise ValueError("channel_binding_identity_invalid")
 
-            if session.get(VerifiedWhatsAppIngressRecord, fingerprint) is not None:
-                raise ValueError("channel_message_already_verified")
-            if (
-                session.get(
-                    WhatsAppVoiceNoteObservationRecord, (ingress.account_key, ingress.message_key)
-                )
-                is not None
-            ):
-                raise ValueError("channel_voice_note_message_conflict")
-            existing = session.get(ChannelIngressObservationRecord, fingerprint)
-            if existing is not None:
-                stored = self._verified_observation(existing)
-                if (
-                    stored.thread_fingerprint != thread_fingerprint
-                    or existing.message_key != ingress.message_key
-                    or stored.text_sha256 != ingress.text_sha256
-                    or stored.provider_received_at != ingress.provider_received_at
-                ):
-                    raise ValueError("channel_message_replay_conflict")
-                return stored, False
-
-            row = ChannelIngressObservationRecord(
-                message_fingerprint=fingerprint,
-                thread_fingerprint=thread_fingerprint,
-                message_key=ingress.message_key,
-                text_sha256=ingress.text_sha256,
-                provider_received_at=ingress.provider_received_at,
-                observed_at=utcnow(),
-                operator_id=principal.subject,
-                state="unverified",
-                mind_executed=False,
-                delivery_authority=False,
+        if session.get(VerifiedWhatsAppIngressRecord, fingerprint) is not None:
+            raise ValueError("channel_message_already_verified")
+        if (
+            session.get(
+                WhatsAppVoiceNoteObservationRecord, (ingress.account_key, ingress.message_key)
             )
-            session.add(row)
-            session.flush()
-            return self._verified_observation(row), True
+            is not None
+        ):
+            raise ValueError("channel_voice_note_message_conflict")
+        existing = session.get(ChannelIngressObservationRecord, fingerprint)
+        if existing is not None:
+            stored = self._verified_observation(existing)
+            if (
+                stored.thread_fingerprint != thread_fingerprint
+                or existing.message_key != ingress.message_key
+                or stored.text_sha256 != ingress.text_sha256
+                or stored.provider_received_at != ingress.provider_received_at
+            ):
+                raise ValueError("channel_message_replay_conflict")
+            return stored, False
+
+        row = ChannelIngressObservationRecord(
+            message_fingerprint=fingerprint,
+            thread_fingerprint=thread_fingerprint,
+            message_key=ingress.message_key,
+            text_sha256=ingress.text_sha256,
+            provider_received_at=ingress.provider_received_at,
+            observed_at=utcnow(),
+            operator_id=principal.subject,
+            state="unverified",
+            mind_executed=False,
+            delivery_authority=False,
+        )
+        session.add(row)
+        session.flush()
+        return self._verified_observation(row), True
 
     def get_observation(
         self,
