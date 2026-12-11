@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import OperatorPrincipal
@@ -15,6 +16,7 @@ from app.models import (
     ChannelIngressObservationRecord,
     ChannelThreadBindingRecord,
     Conversation,
+    VerifiedEmailIngressRecord,
     VerifiedWhatsAppIngressRecord,
     WhatsAppVoiceNoteObservationRecord,
     utcnow,
@@ -192,7 +194,16 @@ class ChannelBindingStore:
         ):
             raise ValueError("channel_binding_identity_invalid")
 
-        if session.get(VerifiedWhatsAppIngressRecord, fingerprint) is not None:
+        if (
+            session.get(VerifiedWhatsAppIngressRecord, fingerprint) is not None
+            or session.get(VerifiedEmailIngressRecord, fingerprint) is not None
+            or session.scalar(
+                select(VerifiedEmailIngressRecord.message_key).where(
+                    VerifiedEmailIngressRecord.message_key == ingress.message_key
+                )
+            )
+            is not None
+        ):
             raise ValueError("channel_message_already_verified")
         if (
             session.get(
