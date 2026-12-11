@@ -120,6 +120,7 @@ class TwilioMediaSessionStore:
         event = parse_twilio_media_event(raw_start)
         if (
             event.kind != "start"
+            or event.sequence != 1
             or event.account_sid is None
             or event.call_sid is None
             or event.session_token is None

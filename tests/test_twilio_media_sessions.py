@@ -139,6 +139,10 @@ def test_wrong_token_call_and_expiry_do_not_consume_claim(database):
         _store(database).claim_start(_start(token, call="CA" + "d" * 32))
     with pytest.raises(PermissionError, match="twilio_media_session_unavailable"):
         _store(database, NOW + timedelta(minutes=2)).claim_start(_start(token))
+    out_of_order = json.loads(_start(token))
+    out_of_order["sequenceNumber"] = "2"
+    with pytest.raises(ValueError, match="twilio_media_start_required"):
+        _store(database).claim_start(json.dumps(out_of_order).encode())
     assert _store(database).claim_start(_start(token)) is not None
 
 
