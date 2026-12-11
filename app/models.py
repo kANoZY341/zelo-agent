@@ -1188,6 +1188,58 @@ class TwilioCallStatusObservationRecord(Base):
     call_state_authority: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class TwilioMediaSessionIssueRecord(Base):
+    """One signed selected-call receipt; the short-lived stream token is hashed."""
+
+    __tablename__ = "twilio_media_session_issues"
+    __table_args__ = (
+        UniqueConstraint("token_digest", name="uq_twilio_media_token_digest"),
+        CheckConstraint("expires_at>issued_at", name="ck_twilio_media_issue_expiry"),
+        *(
+            CheckConstraint(
+                f"length({column})=64 AND {column} NOT GLOB '*[^0-9a-f]*' "
+                f"AND {column} != lower(hex(zeroblob(32)))",
+                name=f"ck_twilio_media_issue_{column}",
+            )
+            for column in (
+                "account_key",
+                "call_key",
+                "called_key",
+                "auth_token_identity",
+                "token_digest",
+            )
+        ),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(
+        ForeignKey("twilio_operator_account_selections.account_key"), primary_key=True
+    )
+    call_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    called_key: Mapped[str] = mapped_column(String(64))
+    auth_token_identity: Mapped[str] = mapped_column(String(64))
+    token_digest: Mapped[str] = mapped_column(String(64))
+    issued_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class TwilioMediaSessionClaimRecord(Base):
+    """One-use claim of an issued media stream token."""
+
+    __tablename__ = "twilio_media_session_claims"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_key", "call_key"],
+            ["twilio_media_session_issues.account_key", "twilio_media_session_issues.call_key"],
+        ),
+        {"sqlite_with_rowid": False},
+    )
+
+    account_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    call_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    claimed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class VerifiedWhatsAppIngressRecord(Base):
     """Signed, bound text admitted atomically with a reply-only Mind turn."""
 
