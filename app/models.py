@@ -1298,6 +1298,162 @@ class EmailInboundApprovalRecord(Base):
     approved_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class EmailReplyIntentRecord(Base):
+    """Exact prepared reply to one approved email Mind turn."""
+
+    __tablename__ = "email_reply_intents"
+    __table_args__ = (
+        UniqueConstraint("verified_message_fingerprint"),
+        UniqueConstraint("conversation_turn_id"),
+        CheckConstraint("operator_id='ahmad'", name="ck_email_reply_intent_operator"),
+        CheckConstraint("transport_authority=0", name="ck_email_reply_intent_no_transport"),
+        {"sqlite_with_rowid": False},
+    )
+
+    intent_fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    verified_message_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("email_verified_ingress.message_fingerprint")
+    )
+    conversation_turn_id: Mapped[str] = mapped_column(ForeignKey("conversation_turns.id"))
+    thread_fingerprint: Mapped[str] = mapped_column(String(64))
+    account_key: Mapped[str] = mapped_column(String(64))
+    recipient_key: Mapped[str] = mapped_column(String(64))
+    thread_key: Mapped[str] = mapped_column(String(64))
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    prepared_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    transport_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EmailReplyDecisionRecord(Base):
+    """Final operator choice on one exact email reply; no send claim."""
+
+    __tablename__ = "email_reply_decisions"
+    __table_args__ = (
+        CheckConstraint("decision IN ('approve','reject')", name="ck_email_reply_decision"),
+        CheckConstraint("operator_id='ahmad'", name="ck_email_reply_decision_operator"),
+        CheckConstraint("transport_authority=0", name="ck_email_reply_decision_no_transport"),
+        CheckConstraint(
+            "(decision='approve' AND recipient_key IS NOT NULL AND "
+            "mailbox_address_key IS NOT NULL AND parent_message_key IS NOT NULL AND "
+            "subject_sha256 IS NOT NULL) OR "
+            "(decision='reject' AND recipient_key IS NULL AND "
+            "mailbox_address_key IS NULL AND parent_message_key IS NULL AND "
+            "subject_sha256 IS NULL)",
+            name="ck_email_reply_decision_source",
+        ),
+        {"sqlite_with_rowid": False},
+    )
+
+    intent_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("email_reply_intents.intent_fingerprint"), primary_key=True
+    )
+    decision: Mapped[str] = mapped_column(String(8))
+    recipient_key: Mapped[str | None] = mapped_column(String(64))
+    mailbox_address_key: Mapped[str | None] = mapped_column(String(64))
+    parent_message_key: Mapped[str | None] = mapped_column(String(64))
+    subject_sha256: Mapped[str | None] = mapped_column(String(64))
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    decided_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    transport_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EmailSendAttemptRecord(Base):
+    """One possible email send claim, permanently unresolved on uncertainty."""
+
+    __tablename__ = "email_send_attempts"
+    __table_args__ = (
+        CheckConstraint(
+            "length(intent_fingerprint)=64 AND intent_fingerprint NOT GLOB '*[^0-9a-f]*'",
+            name="ck_email_send_attempt_intent",
+        ),
+        CheckConstraint("operator_id='ahmad'", name="ck_email_send_attempt_operator"),
+        CheckConstraint("phase='send_outcome_unresolved'", name="ck_email_send_attempt_phase"),
+        CheckConstraint("provider IN ('gmail','microsoft')", name="ck_email_send_attempt_provider"),
+        CheckConstraint("send_may_have_occurred=1", name="ck_email_send_attempt_possible"),
+        CheckConstraint("automatic_retry_allowed=0", name="ck_email_send_attempt_no_retry"),
+        CheckConstraint("transport_authority=0", name="ck_email_send_attempt_no_transport"),
+        {"sqlite_with_rowid": False},
+    )
+
+    intent_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("email_reply_decisions.intent_fingerprint"), primary_key=True
+    )
+    operator_id: Mapped[str] = mapped_column(String(32), default="ahmad")
+    claimed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    phase: Mapped[str] = mapped_column(String(32), default="send_outcome_unresolved")
+    provider: Mapped[str] = mapped_column(String(16))
+    send_may_have_occurred: Mapped[bool] = mapped_column(Boolean, default=True)
+    automatic_retry_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    transport_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EmailSendResponseRecord(Base):
+    """One bounded API response observation, never proof of delivery."""
+
+    __tablename__ = "email_send_responses"
+    __table_args__ = (
+        CheckConstraint(
+            "length(intent_fingerprint)=64 AND intent_fingerprint NOT GLOB '*[^0-9a-f]*'",
+            name="ck_email_send_response_intent",
+        ),
+        CheckConstraint(
+            "provider IN ('gmail','microsoft')", name="ck_email_send_response_provider"
+        ),
+        CheckConstraint(
+            "outcome IN ('no_response','http_failure','invalid_success_shape','accepted_shape')",
+            name="ck_email_send_response_outcome",
+        ),
+        CheckConstraint(
+            "http_status IS NULL OR http_status BETWEEN 100 AND 599",
+            name="ck_email_send_response_status",
+        ),
+        CheckConstraint(
+            "response_message_key IS NULL OR "
+            "(length(response_message_key)=64 AND response_message_key NOT GLOB '*[^0-9a-f]*')",
+            name="ck_email_send_response_message_key",
+        ),
+        CheckConstraint(
+            "response_thread_key IS NULL OR "
+            "(length(response_thread_key)=64 AND response_thread_key NOT GLOB '*[^0-9a-f]*')",
+            name="ck_email_send_response_thread_key",
+        ),
+        CheckConstraint(
+            "(outcome='no_response' AND http_status IS NULL AND "
+            "response_message_key IS NULL AND response_thread_key IS NULL) OR "
+            "(outcome='accepted_shape' AND "
+            "((provider='gmail' AND http_status=200 AND response_message_key IS NOT NULL "
+            "AND response_thread_key IS NOT NULL) OR "
+            "(provider='microsoft' AND http_status=202 AND response_message_key IS NULL "
+            "AND response_thread_key IS NULL))) OR "
+            "(outcome='invalid_success_shape' AND "
+            "((provider='gmail' AND http_status=200) OR "
+            "(provider='microsoft' AND http_status=202)) AND "
+            "response_message_key IS NULL AND response_thread_key IS NULL) OR "
+            "(outcome='http_failure' AND http_status IS NOT NULL AND "
+            "((provider='gmail' AND http_status<>200) OR "
+            "(provider='microsoft' AND http_status<>202)) AND "
+            "response_message_key IS NULL AND response_thread_key IS NULL)",
+            name="ck_email_send_response_shape",
+        ),
+        CheckConstraint("delivery_confirmed=0", name="ck_email_send_response_no_delivery"),
+        CheckConstraint("transport_authority=0", name="ck_email_send_response_no_transport"),
+        {"sqlite_with_rowid": False},
+    )
+
+    intent_fingerprint: Mapped[str] = mapped_column(
+        ForeignKey("email_send_attempts.intent_fingerprint"), primary_key=True
+    )
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    provider: Mapped[str] = mapped_column(String(16))
+    outcome: Mapped[str] = mapped_column(String(32))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    response_message_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    response_thread_key: Mapped[str | None] = mapped_column(String(64))
+    delivery_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    transport_authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class WhatsAppReplyIntentRecord(Base):
     """Operator-prepared exact reply to one verified WhatsApp turn; no send authority."""
 

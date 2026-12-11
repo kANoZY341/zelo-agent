@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 import httpx
@@ -29,6 +29,13 @@ class ConnectedEmailIngress:
 
     ingress: ChannelTextIngress
     provider: EmailProvider
+    provider_message_id: str = field(repr=False)
+    provider_thread_id: str = field(repr=False)
+    mailbox_address: str = field(repr=False)
+    sender_address: str = field(repr=False)
+    header_message_id: str = field(repr=False)
+    subject: str | None = field(repr=False)
+    references: str | None = field(repr=False)
 
 
 async def read_connected_email_ingress(
@@ -76,10 +83,11 @@ async def read_connected_email_ingress(
             if "error" in profile:
                 raise ValueError("email_connected_profile_invalid")
             if provider == "gmail":
-                account_id = email_address(profile.get("emailAddress"))
+                mailbox_address = email_address(profile.get("emailAddress"))
+                account_id = mailbox_address
             else:
                 account_id = _identifier(profile.get("id"))
-                email_address(profile.get("mail"))
+                mailbox_address = email_address(profile.get("mail"))
             account_key = derive_opaque_channel_key(
                 account_secret,
                 channel="email",
@@ -129,4 +137,14 @@ async def read_connected_email_ingress(
         text_sha256=hashlib.sha256(parsed.text.encode("utf-8")).hexdigest(),
         provider_received_at=received_at,
     )
-    return ConnectedEmailIngress(ingress=ingress, provider=provider)
+    return ConnectedEmailIngress(
+        ingress=ingress,
+        provider=provider,
+        provider_message_id=message_id,
+        provider_thread_id=thread_id,
+        mailbox_address=mailbox_address,
+        sender_address=parsed.sender_address,
+        header_message_id=parsed.message_id,
+        subject=parsed.subject,
+        references=parsed.references,
+    )

@@ -59,11 +59,18 @@ def mock_email_network(
     profile_changed=False,
     sender_changed=False,
     redirect_profile=False,
+    references_changed=False,
 ):
     paths = []
     mime = MIME.replace(b"sender@example.com", b"other@example.com") if sender_changed else MIME
     if changed:
         mime = mime.replace(b"Hello from email.", b"Changed email.")
+    if references_changed:
+        mime = mime.replace(
+            b"Content-Type: text/plain; charset=utf-8\r\n",
+            b"References: <ancestor@example.com>\r\n"
+            b"Content-Type: text/plain; charset=utf-8\r\n",
+        )
 
     def handle(request):
         paths.append((str(request.url), dict(request.headers)))

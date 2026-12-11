@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from app.channel_contracts import derive_opaque_channel_key
 
 _MESSAGE_ID = re.compile(
-    r"<([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128})@([A-Za-z0-9.-]{1,128})>\Z",
+    r"<([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128})@([A-Za-z0-9.-]{1,253})>\Z",
     flags=re.ASCII,
 )
 MAX_EMAIL_REFERENCES = 32

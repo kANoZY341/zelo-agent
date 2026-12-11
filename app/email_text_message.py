@@ -1,7 +1,7 @@
 """Bounded, untrusted MIME text extraction for future email adapters."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -26,6 +26,10 @@ class UntrustedEmailTextMessage:
     text: str
     hints: UntrustedEmailThreadHints
     sender_key: str
+    sender_address: str = field(repr=False)
+    message_id: str = field(repr=False)
+    subject: str | None = field(repr=False)
+    references: str | None = field(repr=False)
     provider_authenticated: bool = False
     thread_bound: bool = False
     mind_admission_authority: bool = False
@@ -47,7 +51,7 @@ def _header(message: EmailMessage, name: str, *, required: bool) -> str | None:
     return value
 
 
-def _sender_key(message: EmailMessage, account_secret: bytes) -> str:
+def _sender_identity(message: EmailMessage, account_secret: bytes) -> tuple[str, str]:
     values = message.get_all("From", [])
     if len(values) != 1 or getattr(values[0], "defects", ()):
         raise ValueError("email_text_sender_invalid")
@@ -67,7 +71,7 @@ def _sender_key(message: EmailMessage, account_secret: bytes) -> str:
         raise ValueError("email_text_sender_invalid") from None
     return derive_opaque_channel_key(
         account_secret, channel="email", purpose="sender", raw_identifier=address
-    )
+    ), address
 
 
 def _plain_parts(message: EmailMessage) -> list[EmailMessage]:
@@ -174,5 +178,14 @@ def parse_untrusted_email_text(
         in_reply_to=in_reply_to,
         references=references,
     )
-    sender_key = _sender_key(message, account_secret)
-    return UntrustedEmailTextMessage(text=_body(candidates), hints=hints, sender_key=sender_key)
+    sender_key, sender_address = _sender_identity(message, account_secret)
+    subject = _header(message, "Subject", required=False)
+    return UntrustedEmailTextMessage(
+        text=_body(candidates),
+        hints=hints,
+        sender_key=sender_key,
+        sender_address=sender_address,
+        message_id=message_id,
+        subject=subject,
+        references=references,
+    )
