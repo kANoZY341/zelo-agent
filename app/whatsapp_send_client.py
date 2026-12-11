@@ -17,7 +17,7 @@ SEND_DEADLINE_SECONDS = 45
 _GRAPH_VERSION = re.compile(r"v[0-9]{1,2}\.[0-9]{1,2}\Z", re.ASCII)
 
 
-def _configuration(token: str, graph_version: str, transport: httpx.MockTransport) -> None:
+def _configuration(token: str, graph_version: str, transport: httpx.MockTransport | None) -> None:
     if (
         type(token) is not str
         or not 32 <= len(token) <= 4096
@@ -25,7 +25,7 @@ def _configuration(token: str, graph_version: str, transport: httpx.MockTranspor
         or any(character.isspace() for character in token)
         or type(graph_version) is not str
         or _GRAPH_VERSION.fullmatch(graph_version) is None
-        or type(transport) is not httpx.MockTransport
+        or (transport is not None and type(transport) is not httpx.MockTransport)
     ):
         raise ValueError("whatsapp_send_client_configuration_invalid")
 
@@ -64,13 +64,13 @@ async def send_one_approved_whatsapp_reply(
     inbound_message_id: str,
     access_token: str,
     graph_version: str,
-    transport: httpx.MockTransport,
+    transport: httpx.MockTransport | None = None,
 ) -> WhatsAppSendResponseObservation:
     """Spend approval before one request; record response or unresolved send.
 
-    This candidate only accepts an exact MockTransport, so it cannot create
-    a live transport, proxy or retry policy. A later adapter must separately
-    verify the token's actual Meta account and phone binding.
+    An explicit MockTransport is for offline tests; without it, the fixed
+    Graph endpoint is the only possible live destination. A later assembly
+    must verify the token's actual Meta account and phone binding.
     """
 
     _configuration(access_token, graph_version, transport)

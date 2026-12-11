@@ -79,6 +79,38 @@ def test_approved_reply_claims_before_one_request_and_observes_shape(settings, d
             assert TOKEN.encode() not in path.read_bytes()
 
 
+def test_default_transport_uses_one_fixed_graph_request_without_proxy(
+    settings, database, monkeypatch
+):
+    prepared, _, _ = _prepared(settings, database)
+    seen = []
+    real_client = httpx.AsyncClient
+
+    def client_factory(*args, **kwargs):
+        assert not args
+        assert kwargs["transport"] is None
+        assert kwargs["trust_env"] is False
+        assert kwargs["follow_redirects"] is False
+        kwargs["transport"] = httpx.MockTransport(
+            lambda request: seen.append(request) or httpx.Response(200, content=_success_body())
+        )
+        return real_client(**kwargs)
+
+    monkeypatch.setattr("app.whatsapp_send_client.httpx.AsyncClient", client_factory)
+    observed = asyncio.run(
+        send_one_approved_whatsapp_reply(
+            database,
+            prepared.intent_fingerprint,
+            **_arguments(),
+            access_token=TOKEN,
+            graph_version="v24.0",
+        )
+    )
+    assert observed.outcome == "success_shape"
+    assert len(seen) == 1
+    assert str(seen[0].url) == "https://graph.facebook.com/v24.0/987654321/messages"
+
+
 def test_rejected_reply_or_invalid_configuration_makes_no_request(settings, database):
     prepared, _, _ = _prepared(settings, database, decision="reject")
     seen = []
