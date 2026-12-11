@@ -68,8 +68,7 @@ def mock_email_network(
     if references_changed:
         mime = mime.replace(
             b"Content-Type: text/plain; charset=utf-8\r\n",
-            b"References: <ancestor@example.com>\r\n"
-            b"Content-Type: text/plain; charset=utf-8\r\n",
+            b"References: <ancestor@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n",
         )
 
     def handle(request):
