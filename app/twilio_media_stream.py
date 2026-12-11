@@ -78,9 +78,11 @@ def parse_twilio_media_event(raw: bytes) -> TwilioMediaEvent:
         value = json.loads(raw, object_pairs_hook=_unique_object)
     except (UnicodeError, ValueError, RecursionError):
         raise ValueError("twilio_media_message_invalid") from None
-    if type(value) is not dict or value.get("event") not in {"connected", "start", "media", "stop"}:
+    if type(value) is not dict:
         raise ValueError("twilio_media_message_invalid")
-    kind = value["event"]
+    kind = value.get("event")
+    if type(kind) is not str or kind not in {"connected", "start", "media", "stop"}:
+        raise ValueError("twilio_media_message_invalid")
     if kind == "connected":
         if value != {"event": "connected", "protocol": "Call", "version": "1.0.0"}:
             raise ValueError("twilio_media_message_invalid")

@@ -90,6 +90,7 @@ async def verify_live_twilio_call(
         value = json.loads(body, object_pairs_hook=_unique_object)
     except (UnicodeError, ValueError, RecursionError):
         raise ValueError("twilio_call_resource_invalid") from None
+    status = value.get("status") if type(value) is dict else None
     if (
         type(value) is not dict
         or value.get("sid") != call_sid
@@ -97,6 +98,7 @@ async def verify_live_twilio_call(
         or value.get("from") != caller
         or value.get("to") != called
         or value.get("direction") != "inbound"
-        or value.get("status") not in {"ringing", "in-progress"}
+        or type(status) is not str
+        or status not in {"ringing", "in-progress"}
     ):
         raise PermissionError("twilio_call_resource_mismatch")

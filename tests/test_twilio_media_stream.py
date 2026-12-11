@@ -110,6 +110,8 @@ def test_duplicate_json_fields_and_oversize_audio_refused():
     with pytest.raises(ValueError, match="twilio_media_message_invalid"):
         session.accept(b'{"event":"connected","event":"media"}')
     with pytest.raises(ValueError, match="twilio_media_message_invalid"):
+        session.accept(b'{"event":{}}')
+    with pytest.raises(ValueError, match="twilio_media_message_invalid"):
         session.accept(b"x" * 8193)
     session.accept(_connected())
     session.accept(_start())
