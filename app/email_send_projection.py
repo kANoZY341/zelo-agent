@@ -76,17 +76,9 @@ def project_untrusted_email_reply(
         text_size = len(text.encode("utf-8"))
     except UnicodeError:
         raise ValueError("email_send_text_invalid") from None
-    if (
-        not text.strip()
-        or "\x00" in text
-        or text_size > CHANNEL_TEXT_BYTES
-    ):
+    if not text.strip() or "\x00" in text or text_size > CHANNEL_TEXT_BYTES:
         raise ValueError("email_send_text_invalid")
-    if (
-        type(sent_at) is not datetime
-        or sent_at.tzinfo is None
-        or sent_at.utcoffset() is None
-    ):
+    if type(sent_at) is not datetime or sent_at.tzinfo is None or sent_at.utcoffset() is None:
         raise ValueError("email_send_date_invalid")
     try:
         date_header = format_datetime(sent_at.astimezone(UTC), usegmt=True)
