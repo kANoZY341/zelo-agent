@@ -75,6 +75,10 @@ def _issue(store, status="ringing"):
     )
 
 
+def _connected() -> bytes:
+    return b'{"event":"connected","protocol":"Call","version":"1.0.0"}'
+
+
 def _start(token: str, *, account=ACCOUNT, call=CALL) -> bytes:
     return json.dumps(
         {
@@ -109,7 +113,7 @@ def test_signed_selected_call_issues_and_claims_once(database):
         row = session.get(TwilioMediaSessionIssueRecord, (issued.account_key, issued.call_key))
         assert row is not None and row.token_digest != token
         assert session.scalar(select(func.count()).select_from(TwilioMediaSessionClaimRecord)) == 0
-    guard = store.claim_start(_start(token))
+    guard = store.claim_start(_connected(), _start(token))
     assert (
         guard.accept(
             json.dumps(
@@ -124,7 +128,7 @@ def test_signed_selected_call_issues_and_claims_once(database):
         == b"\xff"
     )
     with pytest.raises(PermissionError, match="twilio_media_session_unavailable"):
-        store.claim_start(_start(token))
+        store.claim_start(_connected(), _start(token))
     with pytest.raises(PermissionError, match="twilio_media_call_replayed"):
         _issue(store)
 
@@ -134,16 +138,18 @@ def test_wrong_token_call_and_expiry_do_not_consume_claim(database):
     issued = _issue(_store(database))
     token = _token(issued.twiml)
     with pytest.raises(PermissionError, match="twilio_media_session_unavailable"):
-        _store(database).claim_start(_start("x" * 43))
+        _store(database).claim_start(_connected(), _start("x" * 43))
     with pytest.raises(PermissionError, match="twilio_media_session_unavailable"):
-        _store(database).claim_start(_start(token, call="CA" + "d" * 32))
+        _store(database).claim_start(_connected(), _start(token, call="CA" + "d" * 32))
     with pytest.raises(PermissionError, match="twilio_media_session_unavailable"):
-        _store(database, NOW + timedelta(minutes=2)).claim_start(_start(token))
+        _store(database, NOW + timedelta(minutes=2)).claim_start(_connected(), _start(token))
     out_of_order = json.loads(_start(token))
     out_of_order["sequenceNumber"] = "2"
     with pytest.raises(ValueError, match="twilio_media_start_required"):
-        _store(database).claim_start(json.dumps(out_of_order).encode())
-    assert _store(database).claim_start(_start(token)) is not None
+        _store(database).claim_start(_connected(), json.dumps(out_of_order).encode())
+    with pytest.raises(ValueError, match="twilio_media_start_required"):
+        _store(database).claim_start(_start(token), _start(token))
+    assert _store(database).claim_start(_connected(), _start(token)) is not None
 
 
 def test_revocation_and_unsigned_or_terminal_call_refused(database):
@@ -163,14 +169,14 @@ def test_revocation_and_unsigned_or_terminal_call_refused(database):
     issued = _issue(store)
     TwilioOperatorAccountStore(database).revoke(account_key=account_key, principal=OPERATOR)
     with pytest.raises(PermissionError, match="twilio_media_session_unavailable"):
-        store.claim_start(_start(_token(issued.twiml)))
+        store.claim_start(_connected(), _start(_token(issued.twiml)))
 
 
 def test_issue_and_claim_tables_are_append_only(database):
     _selected(database)
     issued = _issue(_store(database))
     token = _token(issued.twiml)
-    _store(database).claim_start(_start(token))
+    _store(database).claim_start(_connected(), _start(token))
     for statement in (
         "DELETE FROM twilio_media_session_issues",
         "UPDATE twilio_media_session_issues SET token_digest='" + "a" * 64 + "'",

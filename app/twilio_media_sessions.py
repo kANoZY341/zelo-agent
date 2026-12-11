@@ -114,12 +114,15 @@ class TwilioMediaSessionStore:
             session.flush()
         return IssuedTwilioMediaSession(twiml, claim.account_key, claim.call_key, now + _LIFETIME)
 
-    def claim_start(self, raw_start: bytes) -> TwilioMediaSession:
-        """Atomically consume the token from a stream start message."""
+    def claim_start(self, raw_connected: bytes, raw_start: bytes) -> TwilioMediaSession:
+        """Atomically consume the token after an ordered connection handshake."""
 
+        connected = parse_twilio_media_event(raw_connected)
         event = parse_twilio_media_event(raw_start)
         if (
-            event.kind != "start"
+            connected.kind != "connected"
+            or connected.sequence != 0
+            or event.kind != "start"
             or event.sequence != 1
             or event.account_sid is None
             or event.call_sid is None
@@ -162,6 +165,6 @@ class TwilioMediaSessionStore:
             call_sid=event.call_sid,
             session_token=event.session_token,
         )
-        guard.accept(b'{"event":"connected","protocol":"Call","version":"1.0.0"}')
+        guard.accept(raw_connected)
         guard.accept(raw_start)
         return guard
