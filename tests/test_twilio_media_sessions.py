@@ -1,5 +1,6 @@
 """A signed selected call issues one bounded media token and claims it once."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -8,6 +9,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -186,3 +188,98 @@ def test_issue_and_claim_tables_are_append_only(database):
         with pytest.raises(IntegrityError):
             with database.transaction() as session:
                 session.execute(text(statement))
+
+
+def test_live_call_resource_gate_binds_selected_call_before_issue(database):
+    account_key = _selected(database)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        assert request.method == "GET"
+        assert str(request.url) == (
+            f"https://api.twilio.com/2010-04-01/Accounts/{ACCOUNT}/Calls/{CALL}.json"
+        )
+        assert request.headers["authorization"].startswith("Basic ")
+        return httpx.Response(
+            200,
+            json={
+                "sid": CALL,
+                "account_sid": ACCOUNT,
+                "from": "+14158675310",
+                "to": CALLED,
+                "direction": "inbound",
+                "status": "in-progress",
+            },
+        )
+
+    store = _store(database)
+    body, signature = _signed()
+    arguments = dict(
+        public_url=URL,
+        stream_url=STREAM_URL,
+        raw_body=body,
+        signature=signature,
+        principal=OPERATOR,
+        _transport=httpx.MockTransport(handler),
+    )
+    issued = asyncio.run(store.issue_live(**arguments))
+    assert issued.account_key == account_key
+    assert len(seen) == 1
+    with pytest.raises(PermissionError, match="twilio_media_call_replayed"):
+        asyncio.run(store.issue_live(**arguments))
+    assert len(seen) == 1
+
+
+def test_live_call_resource_mismatch_spends_no_issue(database):
+    _selected(database)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "sid": CALL,
+                "account_sid": ACCOUNT,
+                "from": "+14158675310",
+                "to": "+18005550000",
+                "direction": "inbound",
+                "status": "in-progress",
+            },
+        )
+
+    body, signature = _signed()
+    with pytest.raises(PermissionError, match="twilio_call_resource_mismatch"):
+        asyncio.run(
+            _store(database).issue_live(
+                public_url=URL,
+                stream_url=STREAM_URL,
+                raw_body=body,
+                signature=signature,
+                principal=OPERATOR,
+                _transport=httpx.MockTransport(handler),
+            )
+        )
+    assert len(seen) == 1
+    with database.read() as session:
+        assert session.scalar(select(func.count()).select_from(TwilioMediaSessionIssueRecord)) == 0
+
+
+def test_unselected_call_never_reaches_twilio_api(database):
+    seen = []
+    body, signature = _signed()
+    with pytest.raises(PermissionError, match="twilio_media_account_unavailable"):
+        asyncio.run(
+            _store(database).issue_live(
+                public_url=URL,
+                stream_url=STREAM_URL,
+                raw_body=body,
+                signature=signature,
+                principal=OPERATOR,
+                _transport=httpx.MockTransport(
+                    lambda request: seen.append(request) or httpx.Response(200)
+                ),
+            )
+        )
+    assert seen == []

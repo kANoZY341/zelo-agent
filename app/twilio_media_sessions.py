@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+import httpx
+
 from app.auth import OperatorPrincipal
 from app.models import (
     TwilioMediaSessionClaimRecord,
@@ -14,6 +16,7 @@ from app.models import (
     TwilioOperatorAccountSelectionRecord,
 )
 from app.storage import SessionStore
+from app.twilio_live_call import verify_live_twilio_call
 from app.twilio_media_stream import (
     TwilioMediaSession,
     parse_twilio_media_event,
@@ -24,7 +27,11 @@ from app.twilio_operator_accounts import (
     _operator,
     twilio_auth_token_identity,
 )
-from app.twilio_voice_shape import _opaque, project_signed_twilio_voice_call
+from app.twilio_voice_shape import (
+    _opaque,
+    project_signed_twilio_voice_call,
+    verify_twilio_voice_form,
+)
 
 _LIFETIME = timedelta(minutes=2)
 
@@ -61,6 +68,67 @@ class TwilioMediaSessionStore:
             b"zelo-twilio-media-token-v1\x00" + token.encode("ascii"),
             "sha256",
         ).hex()
+
+    async def issue_live(
+        self,
+        *,
+        public_url: str,
+        stream_url: str,
+        raw_body: bytes,
+        signature: str,
+        principal: OperatorPrincipal,
+        _transport: httpx.MockTransport | None = None,
+    ) -> IssuedTwilioMediaSession:
+        """Check selected identity and Twilio's active Call resource before issue."""
+
+        _operator(principal)
+        projected = project_signed_twilio_voice_call(
+            public_url=public_url,
+            raw_body=raw_body,
+            signature=signature,
+            auth_token=self.auth_token,
+            identity_secret=self.identity_secret,
+        )
+        if projected.status not in {"ringing", "in-progress"}:
+            raise PermissionError("twilio_media_call_not_active")
+        with self.database.read() as session:
+            selected = session.get(TwilioOperatorAccountSelectionRecord, projected.account_key)
+            revoked = session.get(TwilioOperatorAccountRevocationRecord, projected.account_key)
+            if selected is None or revoked is not None:
+                raise PermissionError("twilio_media_account_unavailable")
+            choice = TwilioOperatorAccountStore._snapshot(selected, revoked=False)
+            if choice.called_key != projected.called_key or not hmac.compare_digest(
+                choice.auth_token_identity,
+                twilio_auth_token_identity(self.auth_token, self.identity_secret),
+            ):
+                raise PermissionError("twilio_media_account_mismatch")
+            if session.get(
+                TwilioMediaSessionIssueRecord, (projected.account_key, projected.call_key)
+            ):
+                raise PermissionError("twilio_media_call_replayed")
+        fields = verify_twilio_voice_form(
+            public_url=public_url,
+            raw_body=raw_body,
+            signature=signature,
+            auth_token=self.auth_token,
+        )
+        await verify_live_twilio_call(
+            account_sid=fields["AccountSid"],
+            call_sid=fields["CallSid"],
+            caller=fields["From"],
+            called=fields["To"],
+            auth_token=self.auth_token,
+            _transport=_transport,
+        )
+        # issue rechecks selection and replay in its write transaction because
+        # either can change while the provider request is in flight.
+        return self.issue(
+            public_url=public_url,
+            stream_url=stream_url,
+            raw_body=raw_body,
+            signature=signature,
+            principal=principal,
+        )
 
     def issue(
         self,
