@@ -9,7 +9,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime
 
 from app.channel_contracts import CHANNEL_TEXT_BYTES
-from app.email_mailbox_identity import _address
+from app.email_address import email_address
 from app.email_provider_read import EmailProvider, _identifier
 from app.email_text_message import MAX_EMAIL_MESSAGE_BYTES
 from app.email_thread_hints import _message_id, _references
@@ -51,8 +51,8 @@ def project_untrusted_email_reply(
 
     if type(provider) is not str or provider not in ("gmail", "microsoft"):
         raise ValueError("email_send_provider_invalid")
-    sender = _address(sender)
-    recipient = _address(recipient)
+    sender = email_address(sender)
+    recipient = email_address(recipient)
     current = _message_id(message_id)
     parent = _message_id(parent_message_id)
     ancestors = _references(references) if references is not None else (parent,)

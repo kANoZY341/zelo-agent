@@ -4,6 +4,7 @@ from email.message import EmailMessage
 
 import pytest
 
+from app.channel_contracts import derive_opaque_channel_key
 from app.email_text_message import MAX_EMAIL_MESSAGE_BYTES, parse_untrusted_email_text
 from app.email_thread_hints import project_email_thread_hints
 
@@ -35,6 +36,9 @@ def test_plain_message_returns_bounded_text_and_opaque_header_hints():
     )
     assert candidate.text == "Hello Zelo"
     assert candidate.hints == expected
+    assert candidate.sender_key == derive_opaque_channel_key(
+        SECRET, channel="email", purpose="sender", raw_identifier="sender@example.com"
+    )
     assert not candidate.provider_authenticated
     assert not candidate.thread_bound
     assert not candidate.mind_admission_authority
@@ -43,8 +47,38 @@ def test_plain_message_returns_bounded_text_and_opaque_header_hints():
     assert "sender@example.com" not in repr(candidate)
 
 
+def test_sender_hint_is_scoped_to_account_secret():
+    first = parse_untrusted_email_text(raw_message(), account_secret=SECRET)
+    second = parse_untrusted_email_text(raw_message(), account_secret=b"x" * 32)
+    assert first.sender_key != second.sender_key
+
+
+def test_quoted_display_name_with_comma_has_one_sender():
+    raw = raw_message().replace(b"Sender <sender@example.com>", b'"Doe, Jane" <sender@example.com>')
+    candidate = parse_untrusted_email_text(raw, account_secret=SECRET)
+    assert (
+        candidate.sender_key
+        == parse_untrusted_email_text(raw_message(), account_secret=SECRET).sender_key
+    )
+
+
+def test_sender_domain_case_is_canonical_but_local_part_case_is_retained():
+    ordinary = parse_untrusted_email_text(raw_message(), account_secret=SECRET)
+    upper_domain = parse_untrusted_email_text(
+        raw_message().replace(b"sender@example.com", b"sender@EXAMPLE.COM"),
+        account_secret=SECRET,
+    )
+    upper_local = parse_untrusted_email_text(
+        raw_message().replace(b"sender@example.com", b"Sender@example.com"),
+        account_secret=SECRET,
+    )
+    assert ordinary.sender_key == upper_domain.sender_key
+    assert ordinary.sender_key != upper_local.sender_key
+
+
 def test_multipart_alternative_selects_the_only_plain_part():
     message = EmailMessage()
+    message["From"] = "sender@example.com"
     message["Message-ID"] = "<reply@example.com>"
     message.set_content("Plain reply\n", charset="utf-8")
     message.add_alternative("<p>HTML reply</p>", subtype="html")
@@ -54,6 +88,7 @@ def test_multipart_alternative_selects_the_only_plain_part():
 
 def test_attached_email_text_is_not_selected_as_the_message_body():
     outer = EmailMessage()
+    outer["From"] = "sender@example.com"
     outer["Message-ID"] = "<reply@example.com>"
     outer.set_content("Main message")
     attached = EmailMessage()
@@ -73,6 +108,27 @@ def test_attached_email_text_is_not_selected_as_the_message_body():
         (
             raw_message(extra_headers=b"Message-ID: <other@example.com>\r\n"),
             "email_text_headers_invalid",
+        ),
+        (raw_message(extra_headers=b"From: other@example.com\r\n"), "email_text_sender_invalid"),
+        (
+            raw_message().replace(b"Sender <sender@example.com>", b"a@example.com, b@example.com"),
+            "email_text_sender_invalid",
+        ),
+        (
+            raw_message().replace(b"From: Sender <sender@example.com>\r\n", b""),
+            "email_text_sender_invalid",
+        ),
+        (
+            raw_message().replace(b"Sender <sender@example.com>", b"Group: sender@example.com;"),
+            "email_text_sender_invalid",
+        ),
+        (
+            raw_message().replace(b"Sender <sender@example.com>", b"sender@example.com, Empty:;"),
+            "email_text_sender_invalid",
+        ),
+        (
+            raw_message().replace(b"Sender <sender@example.com>", b"sender@example.com,"),
+            "email_text_sender_invalid",
         ),
         (raw_message(content_type=b"text/html"), "email_text_body_unsupported"),
         (raw_message(content_type=b"broken"), "email_text_message_invalid"),
@@ -156,6 +212,7 @@ def test_excessive_mime_depth_is_refused():
 
 def test_two_plain_parts_are_ambiguous():
     message = EmailMessage()
+    message["From"] = "sender@example.com"
     message["Message-ID"] = "<reply@example.com>"
     message.make_mixed()
     for text in ("first", "second"):

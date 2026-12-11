@@ -6,7 +6,8 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 
-from app.channel_contracts import CHANNEL_TEXT_BYTES
+from app.channel_contracts import CHANNEL_TEXT_BYTES, derive_opaque_channel_key
+from app.email_address import email_address
 from app.email_thread_hints import UntrustedEmailThreadHints, project_email_thread_hints
 
 MAX_EMAIL_MESSAGE_BYTES = 256 * 1024
@@ -24,6 +25,7 @@ class UntrustedEmailTextMessage:
 
     text: str
     hints: UntrustedEmailThreadHints
+    sender_key: str
     provider_authenticated: bool = False
     thread_bound: bool = False
     mind_admission_authority: bool = False
@@ -43,6 +45,29 @@ def _header(message: EmailMessage, name: str, *, required: bool) -> str | None:
     if not value or "\r" in value or "\n" in value or "\x00" in value:
         raise ValueError("email_text_headers_invalid")
     return value
+
+
+def _sender_key(message: EmailMessage, account_secret: bytes) -> str:
+    values = message.get_all("From", [])
+    if len(values) != 1 or getattr(values[0], "defects", ()):
+        raise ValueError("email_text_sender_invalid")
+    header = values[0]
+    groups = getattr(header, "groups", ())
+    # The flattened addresses property ignores empty groups and a trailing comma.
+    if (
+        len(groups) != 1
+        or groups[0].display_name is not None
+        or len(getattr(header, "_parse_tree", ())) != 1
+        or len(groups[0].addresses) != 1
+    ):
+        raise ValueError("email_text_sender_invalid")
+    try:
+        address = email_address(groups[0].addresses[0].addr_spec)
+    except ValueError:
+        raise ValueError("email_text_sender_invalid") from None
+    return derive_opaque_channel_key(
+        account_secret, channel="email", purpose="sender", raw_identifier=address
+    )
 
 
 def _plain_parts(message: EmailMessage) -> list[EmailMessage]:
@@ -149,4 +174,5 @@ def parse_untrusted_email_text(
         in_reply_to=in_reply_to,
         references=references,
     )
-    return UntrustedEmailTextMessage(text=_body(candidates), hints=hints)
+    sender_key = _sender_key(message, account_secret)
+    return UntrustedEmailTextMessage(text=_body(candidates), hints=hints, sender_key=sender_key)
