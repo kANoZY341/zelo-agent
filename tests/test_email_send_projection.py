@@ -81,3 +81,13 @@ def test_provider_specific_thread_id_is_required_only_for_gmail():
         _reply("gmail", gmail_thread_id=None)
     with pytest.raises(ValueError, match="thread_invalid"):
         _reply("microsoft", gmail_thread_id="thread-123")
+
+
+def test_send_projection_normalizes_address_domains():
+    payload = json.loads(
+        _reply("gmail", sender="Zelo@EXAMPLE.COM", recipient="ahmad@EXAMPLE.NET").body
+    )
+    raw = base64.urlsafe_b64decode(payload["raw"] + "=" * (-len(payload["raw"]) % 4))
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    assert message["From"] == "Zelo@example.com"
+    assert message["To"] == "ahmad@example.net"

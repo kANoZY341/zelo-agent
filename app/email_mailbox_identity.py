@@ -1,34 +1,13 @@
 """Private mock-only Gmail and Graph mailbox identity read candidate."""
 
 import asyncio
-import re
 from dataclasses import dataclass, field
 
 import httpx
 
 from app.channel_contracts import derive_opaque_channel_key
+from app.email_address import email_address
 from app.email_provider_read import EmailProvider, _get, _identifier, _json_object, _token
-
-_ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\Z", re.ASCII)
-
-
-def _address(value: object) -> str:
-    if type(value) is not str or not 3 <= len(value) <= 254 or _ADDRESS.fullmatch(value) is None:
-        raise ValueError("email_mailbox_address_invalid")
-    local, domain = value.split("@", 1)
-    labels = domain.split(".")
-    if (
-        local.startswith(".")
-        or local.endswith(".")
-        or ".." in local
-        or len(labels) < 2
-        or any(
-            not 1 <= len(label) <= 63 or label.startswith("-") or label.endswith("-")
-            for label in labels
-        )
-    ):
-        raise ValueError("email_mailbox_address_invalid")
-    return value
 
 
 @dataclass(frozen=True, repr=False)
@@ -78,11 +57,11 @@ async def read_untrusted_email_mailbox_identity(
     if "error" in value:
         raise ValueError("email_mailbox_response_invalid")
     if provider == "gmail":
-        address = _address(value.get("emailAddress"))
+        address = email_address(value.get("emailAddress"))
         identifier = address
     else:
         identifier = _identifier(value.get("id"))
-        address = _address(value.get("mail"))
+        address = email_address(value.get("mail"))
     return UntrustedEmailMailboxIdentity(
         provider=provider,
         account_key=derive_opaque_channel_key(

@@ -10,6 +10,7 @@ from app.email_provider_read import read_untrusted_provider_email
 
 SECRET = b"s" * 32
 MESSAGE = (
+    b"From: Sender <sender@example.com>\r\n"
     b"Message-ID: <hello@example.com>\r\n"
     b"In-Reply-To: <parent@example.com>\r\n"
     b"References: <parent@example.com>\r\n"
@@ -56,6 +57,8 @@ def test_gmail_raw_read_is_bounded_and_inert():
     assert requests[0].headers["authorization"] == "Bearer mock-token"
     assert requests[0].headers["accept-encoding"] == "identity"
     assert result.text == "Hello from the mailbox."
+    assert len(result.sender_key) == 64
+    assert "sender@example.com" not in repr(result)
     assert result.hints.in_reply_to_key == result.hints.reference_keys[-1]
     assert len(result.provider_message_key) == 64
     assert len(result.provider_thread_key) == 64
@@ -89,6 +92,7 @@ def test_microsoft_metadata_and_mime_must_agree():
     assert requests[1].url.raw_path == b"/v1.0/me/messages/id%2B%2F%3D/$value"
     assert all(request.headers["prefer"] == 'IdType="ImmutableId"' for request in requests)
     assert result.text == "Hello from the mailbox."
+    assert len(result.sender_key) == 64
     assert result.provider_received_at.isoformat() == "2026-12-05T12:00:00+00:00"
     assert not result.provider_authenticated and not result.thread_verified
 

@@ -28,6 +28,7 @@ class UntrustedProviderEmail:
 
     text: str
     hints: UntrustedEmailThreadHints
+    sender_key: str
     provider_message_key: str
     provider_thread_key: str
     provider_received_at: datetime
@@ -224,6 +225,7 @@ async def read_untrusted_provider_email(
     return UntrustedProviderEmail(
         text=parsed.text,
         hints=parsed.hints,
+        sender_key=parsed.sender_key,
         provider_message_key=derive_opaque_channel_key(
             account_secret,
             channel="email",
